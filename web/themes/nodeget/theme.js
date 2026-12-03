@@ -1,0 +1,312 @@
+// nodeget theme - layout and interaction modelled on NodeGet-StatusShow; data via the SNM theme SDK.
+import { createClient, fmt } from '/vendor/snm-client.js';
+
+const client = createClient({ theme: 'nodeget' });
+const $ = (id) => document.getElementById(id);
+const html = document.documentElement;
+
+// ---------------------------------------------------------------- preferences
+const VIEW_KEY = 'snm.nodeget.view', SORT_KEY = 'snm.nodeget.sort', THEME_KEY = 'snm.nodeget.theme';
+let view = localStorage.getItem(VIEW_KEY) === 'table' ? 'table' : 'cards';
+let sort = localStorage.getItem(SORT_KEY) || 'default';
+let query = '', region = null;
+let options = {};
+
+const SORTS = [
+  ['default', '默认'], ['name', '名称'], ['region', '地区'], ['cpu', 'CPU 占用'], ['mem', '内存占用'], ['disk', '磁盘占用'],
+  ['netIn', '下行速度'], ['netOut', '上行速度'], ['traffic', '流量用量'], ['uptime', '在线时长'],
+];
+
+// ---------------------------------------------------------------- dark mode
+function applyDark(mode) {
+  const dark = mode === 'dark' || (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  html.classList.toggle('dark', dark);
+  redrawCharts();
+}
+$('theme-toggle').addEventListener('click', () => { const next = html.classList.contains('dark') ? 'light' : 'dark'; localStorage.setItem(THEME_KEY, next); applyDark(next); });
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyDark(localStorage.getItem(THEME_KEY)));
+
+// ---------------------------------------------------------------- navbar
+window.addEventListener('scroll', () => $('nav').classList.toggle('stuck', window.scrollY > 60), { passive: true });
+$('q').addEventListener('input', (e) => { query = e.target.value; renderList(); });
+
+const sortList = $('sort-list');
+function renderSortMenu() {
+  sortList.innerHTML = SORTS.map(([v, l]) => `<button type="button" role="menuitem" data-sort="${v}"><span>${l}</span>${v === sort ? '<svg viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></svg>' : ''}</button>`).join('');
+  $('sort-label').textContent = (SORTS.find(([v]) => v === sort) || SORTS[0])[1];
+}
+renderSortMenu();
+$('sort-btn').addEventListener('click', (e) => { e.stopPropagation(); const open = sortList.hidden; sortList.hidden = !open; $('sort-btn').setAttribute('aria-expanded', String(open)); });
+sortList.addEventListener('click', (e) => { const b = e.target.closest('[data-sort]'); if (!b) return; sort = b.dataset.sort; localStorage.setItem(SORT_KEY, sort); renderSortMenu(); sortList.hidden = true; renderList(); });
+document.addEventListener('click', () => { sortList.hidden = true; $('sort-btn').setAttribute('aria-expanded', 'false'); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { sortList.hidden = true; closeDetail(); } });
+
+const seg = $('view-toggle');
+function applyView() {
+  seg.dataset.view = view;
+  seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+  $('cards').hidden = view !== 'cards'; $('table').hidden = view !== 'table';
+}
+seg.addEventListener('click', (e) => { const b = e.target.closest('button[data-view]'); if (!b) return; view = b.dataset.view; localStorage.setItem(VIEW_KEY, view); applyView(); renderList(); });
+applyView();
+
+// ---------------------------------------------------------------- helpers
+const loadCls = (p) => (p == null || !Number.isFinite(p)) ? 'na' : p >= 90 ? 'bad' : p >= 70 ? 'warn' : '';
+const pctText = (p) => (p == null || !Number.isFinite(p)) ? '—' : `${p.toFixed(1)}%`;
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const dotCls = (l) => l.online ? 'on' : l.offline ? 'off' : '';
+function specLine(n, site) {
+  if (!site.showSpecs) return '';
+  const parts = [];
+  if (n.cores) parts.push(`${n.cores} 核`);
+  if (n.memMb) parts.push(fmt.mb(n.memMb));
+  if (n.diskMb) parts.push(fmt.mb(n.diskMb));
+  return parts.join(' · ');
+}
+function memText(n, l) { return n.memMb ? `${fmt.mb(Math.round(n.memMb * l.memPct / 100))} / ${fmt.mb(n.memMb)}` : ''; }
+function diskText(n, l) { return n.diskMb ? `${fmt.mb(Math.round(n.diskMb * l.diskPct / 100))} / ${fmt.mb(n.diskMb)}` : ''; }
+function trafficText(n, l, site) {
+  if (!site.showTraffic) return '';
+  return n.tLimit > 0 ? `${fmt.bytes(l.tUsed)} / ${fmt.bytes(n.tLimit)}` : fmt.bytes(l.tUsed);
+}
+
+// ---------------------------------------------------------------- filtering / sorting
+function regionsOf(nodes) {
+  const m = new Map();
+  for (const n of nodes) { const cc = (n.cc || '').toUpperCase(); if (/^[A-Z]{2}$/.test(cc)) m.set(cc, (m.get(cc) || 0) + 1); }
+  return [...m.entries()].map(([code, count]) => ({ code, count })).sort((a, b) => b.count - a.count || a.code.localeCompare(b.code));
+}
+function visible(state) {
+  const regs = regionsOf(state.nodes);
+  const rank = new Map(regs.map((r, i) => [r.code, i]));
+  if (region && !regs.some(r => r.code === region)) region = null;
+  let arr = state.nodes.slice();
+  if (region) arr = arr.filter((n) => (n.cc || '').toUpperCase() === region);
+  const q = query.trim().toLowerCase();
+  if (q) arr = arr.filter((n) => `${n.name} ${n.cc} ${fmt.country(n.cc)}`.toLowerCase().includes(q));
+  const num = (v) => (Number.isFinite(v) ? v : -Infinity);
+  arr.sort((a, b) => {
+    if (a.live.online !== b.live.online) return a.live.online ? -1 : 1;
+    const la = a.live, lb = b.live; let c = 0;
+    switch (sort) {
+      case 'name': c = a.name.localeCompare(b.name, 'zh'); break;
+      case 'region': c = (rank.get((a.cc || '').toUpperCase()) ?? Infinity) - (rank.get((b.cc || '').toUpperCase()) ?? Infinity); break;
+      case 'cpu': c = num(lb.cpuPct) - num(la.cpuPct); break;
+      case 'mem': c = num(lb.memPct) - num(la.memPct); break;
+      case 'disk': c = num(lb.diskPct) - num(la.diskPct); break;
+      case 'netIn': c = num(lb.rx) - num(la.rx); break;
+      case 'netOut': c = num(lb.tx) - num(la.tx); break;
+      case 'traffic': c = num(lb.tUsed) - num(la.tUsed); break;
+      case 'uptime': c = num(lb.up) - num(la.up); break;
+      default: c = a.order - b.order;
+    }
+    return c || a.name.localeCompare(b.name, 'zh');
+  });
+  return { arr, regs };
+}
+
+// ---------------------------------------------------------------- render: chips, cards, table
+function renderRegions(regs, total) {
+  const el = $('regions');
+  el.hidden = regs.length === 0;
+  el.innerHTML = [`<button type="button" class="chip ${region === null ? 'on' : ''}" data-cc=""><span>全部</span><small>${total}</small></button>`]
+    .concat(regs.map((r) => `<button type="button" class="chip ${region === r.code ? 'on' : ''}" data-cc="${r.code}"><span class="flag" style="font-size:14px">${fmt.flag(r.code)}</span><span>${esc(fmt.country(r.code) || r.code)}</span><small>${r.count}</small></button>`)).join('');
+}
+$('regions').addEventListener('click', (e) => { const b = e.target.closest('[data-cc]'); if (!b) return; region = b.dataset.cc || null; renderList(); });
+
+function metric(label, pct, sub) {
+  return `<div class="metric"><div class="row"><span>${label}</span><span>${pctText(pct)}</span></div><div class="bar"><i class="${loadCls(pct)}" style="width:${Math.min(100, Math.max(0, pct || 0))}%"></i></div>${sub ? `<div class="sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div>`;
+}
+
+function cardHtml(n, site, now) {
+  const l = n.live;
+  const spec = specLine(n, site);
+  const traffic = trafficText(n, l, site);
+  return `<article class="card node ${l.online ? '' : 'off'}" data-id="${n.id}" tabindex="0" role="button">
+    <div class="node-head"><span class="dot ${dotCls(l)}"></span><span class="status-word">${l.online ? '在线' : l.offline ? '离线' : '待上报'}</span><span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span></div>
+    ${spec ? `<div class="node-sub">${esc(spec)}</div>` : ''}
+    <div class="metrics">${metric('CPU', l.cpuPct)}${metric('内存', l.memPct, (site.showSpecs ? memText(n, l) : ''))}${metric('磁盘', l.diskPct, (site.showSpecs ? diskText(n, l) : ''))}</div>
+    <div class="node-foot">
+      <div class="l"><span><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12l7 7 7-7"/></svg>${fmt.bps(l.rx)}</span><span><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>${fmt.bps(l.tx)}</span>${traffic ? `<span class="monthly" title="本月流量">本月 ${traffic}${l.trafficPct != null ? ` (${l.trafficPct.toFixed(0)}%)` : ''}</span>` : ''}</div>
+      <div class="l"><span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${l.up ? fmt.duration(l.up) : '—'}</span><span class="r" data-age>${l.ts ? fmt.ago(l.ts, now) : (l.unknown ? '等待上报' : '')}</span></div>
+    </div>
+  </article>`;
+}
+
+function cellbar(p, hint) { return `<div class="cellbar" title="${esc(hint || '')}"><div class="bar"><i class="${loadCls(p)}" style="width:${Math.min(100, Math.max(0, p || 0))}%"></i></div><span>${pctText(p)}</span></div>`; }
+function rowHtml(n, site, now) {
+  const l = n.live;
+  return `<tr class="${l.online ? '' : 'off'}" data-id="${n.id}">
+    <td><span class="dot ${dotCls(l)}"></span></td>
+    <td class="name"><button type="button" class="row-link">${esc(n.name)}</button></td>
+    <td class="c"><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span></td>
+    <td>${specLine(n, site) ? `<span class="badge">${esc(specLine(n, site))}</span>` : '<span class="muted">—</span>'}</td>
+    <td>${cellbar(l.cpuPct)}</td><td>${cellbar(l.memPct, (site.showSpecs ? memText(n, l) : ''))}</td><td>${cellbar(l.diskPct, (site.showSpecs ? diskText(n, l) : ''))}</td>
+    <td class="mono">${fmt.bps(l.rx)}</td><td class="mono">${fmt.bps(l.tx)}</td>
+    <td class="mono">${trafficText(n, l, site) || '—'}</td>
+    <td class="mono muted" data-age>${l.ts ? fmt.ago(l.ts, now) : '—'}</td>
+  </tr>`;
+}
+
+let lastVisibleIds = [];
+function showCounts(state) {
+  $('online-count').textContent = state.nodes.filter(n => n.live.online).length;
+  $('total-count').textContent = `/ ${state.nodes.length}`;
+}
+function renderList() {
+  const state = client.state;
+  const { arr, regs } = visible(state);
+  renderRegions(regs, state.nodes.length);
+  showCounts(state);
+  const now = Date.now();
+  const st = $('state');
+  if (!state.nodes.length) { st.hidden = false; st.textContent = state.connection === 'connected' ? '暂无节点' : '连接后端中…'; }
+  else if (!arr.length) { st.hidden = false; st.textContent = '没有匹配的节点'; }
+  else st.hidden = true;
+  lastVisibleIds = arr.map((n) => n.id);
+  if (view === 'cards') $('cards').innerHTML = arr.map((n) => cardHtml(n, state.site, now)).join('');
+  else $('rows').innerHTML = arr.map((n) => rowHtml(n, state.site, now)).join('');
+  $('cards').hidden = view !== 'cards' || !arr.length; $('table').hidden = view !== 'table' || !arr.length;
+}
+
+function patchNode(id) {
+  const n = client.state.byId.get(id);
+  if (!n || !lastVisibleIds.includes(id)) return;
+  const now = Date.now();
+  if (view === 'cards') { const el = $('cards').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = cardHtml(n, client.state.site, now); }
+  else { const el = $('rows').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = rowHtml(n, client.state.site, now); }
+}
+
+// open detail from cards/rows
+function openFrom(e) { const el = e.target.closest('[data-id]'); if (el) openDetail(Number(el.dataset.id)); }
+$('cards').addEventListener('click', openFrom);
+$('cards').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFrom(e); } });
+$('rows').addEventListener('click', openFrom);
+
+// ---------------------------------------------------------------- detail overlay
+let detailId = null;
+function showDetail(id) {
+  detailId = id; $('detail').hidden = false;
+  for (const el of document.querySelectorAll('body > header, body > main, body > footer')) el.inert = true;
+  document.body.style.overflow = 'hidden'; renderDetail(); $('detail-back').focus();
+}
+function openDetail(id) {
+  if (!client.state.byId.has(id)) return;
+  if (location.hash !== `#${id}`) history.pushState({ nodegetDetail: true }, '', `#${id}`);
+  showDetail(id);
+}
+function hideDetail() {
+  const id = detailId; detailId = null; $('detail').hidden = true; document.body.style.overflow = '';
+  for (const el of document.querySelectorAll('body > header, body > main, body > footer')) el.inert = false;
+  document.querySelector(view === 'cards' ? `#cards [data-id="${id}"]` : `#rows [data-id="${id}"] button`)?.focus({preventScroll:true});
+}
+function closeDetail() {
+  if (detailId === null) return;
+  hideDetail();
+  if (history.state?.nodegetDetail) history.back();
+  else if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+}
+$('detail-back').addEventListener('click', closeDetail);
+window.addEventListener('popstate', () => {
+  const id = Number(location.hash.slice(1));
+  if (id && client.state.byId.has(id)) showDetail(id); else if (detailId !== null) hideDetail();
+});
+
+function stat(k, v, s) { return `<div class="stat"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>${s ? `<div class="s">${esc(s)}</div>` : ''}</div>`; }
+function renderDetail() {
+  const n = client.state.byId.get(detailId);
+  if (!n) { closeDetail(); return; }
+  const l = n.live, now = Date.now(), site = client.state.site;
+  $('d-dot').className = `dot ${dotCls(l)}`;
+  $('d-name').textContent = n.name;
+  $('d-flag').textContent = fmt.flag(n.cc); $('d-flag').title = fmt.country(n.cc);
+  $('d-age').textContent = l.ts ? `更新于 ${fmt.ago(l.ts, now)}` : '等待上报';
+  $('d-stats').innerHTML = [
+    stat('状态', l.online ? '在线' : l.offline ? '离线' : '未知', l.offline && l.ts ? `离线 ${fmt.duration((now - l.ts) / 1000)}` : ''),
+    stat('在线时长', l.up ? fmt.duration(l.up) : '—'),
+    stat('CPU', pctText(l.cpuPct), site.showSpecs && n.cores ? `${n.cores} 核` : ''),
+    stat('内存', pctText(l.memPct), (site.showSpecs ? memText(n, l) : '')),
+    stat('磁盘', pctText(l.diskPct), (site.showSpecs ? diskText(n, l) : '')),
+    stat('下行 / 上行', `${fmt.bps(l.rx)} / ${fmt.bps(l.tx)}`),
+    site.showTraffic ? stat('本月流量', fmt.bytes(l.tUsed), n.tLimit > 0 ? `限额 ${fmt.bytes(n.tLimit)} · ${(l.trafficPct || 0).toFixed(1)}%` : '不限') : '',
+    stat('地区', `${fmt.flag(n.cc)} ${fmt.country(n.cc) || '—'}`),
+  ].join('');
+  $('d-cpu-now').textContent = pctText(l.cpuPct);
+  $('d-mem-now').textContent = pctText(l.memPct);
+  $('d-net-now').textContent = `↓ ${fmt.bps(l.rx)} ↑ ${fmt.bps(l.tx)}`;
+  const tr = $('d-traffic');
+  if (site.showTraffic && n.tLimit > 0) {
+    const p = Math.min(100, l.trafficPct || 0);
+    tr.hidden = false;
+    tr.innerHTML = `<div class="traffic-row"><span>本月流量</span><span class="mono">${fmt.bytes(l.tUsed)} / ${fmt.bytes(n.tLimit)} · ${p.toFixed(1)}%</span></div><div class="bar" style="height:8px"><i class="${loadCls(p)}" style="width:${p}%"></i></div>`;
+  } else tr.hidden = true;
+  redrawCharts();
+}
+
+// ---------------------------------------------------------------- charts (area / line on canvas)
+function drawSeries(canvas, series, { max, unit, area = true } = {}) {
+  const rect = canvas.getBoundingClientRect(); if (!rect.width) return;
+  const dpr = window.devicePixelRatio || 1, w = Math.floor(rect.width), h = Math.floor(rect.height);
+  if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  const dark = html.classList.contains('dark');
+  const grid = dark ? 'rgba(255,255,255,.08)' : 'rgba(15,23,42,.08)';
+  const padL = 40, padR = 8, padT = 8, padB = 18, iw = w - padL - padR, ih = h - padT - padB;
+  const points = 60;
+  let top = max;
+  if (top == null) { top = 1; for (const s of series) for (const v of s.data) top = Math.max(top, v); top *= 1.1; }
+  ctx.strokeStyle = grid; ctx.lineWidth = 1; ctx.fillStyle = dark ? 'rgba(255,255,255,.45)' : 'rgba(15,23,42,.45)'; ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) { const y = padT + ih - (ih * i) / 4; ctx.beginPath(); ctx.moveTo(padL, y + .5); ctx.lineTo(w - padR, y + .5); ctx.stroke(); ctx.fillText(unit(top * i / 4), padL - 6, y + 3); }
+  for (const s of series) {
+    const d = s.data; if (!d.length) continue;
+    const x = (i) => padL + ((points - d.length + i) / (points - 1)) * iw;
+    const y = (v) => padT + ih - (Math.min(top, Math.max(0, v)) / top) * ih;
+    if (area) { ctx.beginPath(); ctx.moveTo(x(0), padT + ih); d.forEach((v, i) => ctx.lineTo(x(i), y(v))); ctx.lineTo(x(d.length - 1), padT + ih); ctx.closePath(); ctx.fillStyle = s.color.replace(')', ',.18)').replace('rgb(', 'rgba('); ctx.fill(); }
+    ctx.beginPath(); d.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v)))); ctx.strokeStyle = s.color; ctx.lineWidth = 1.6; ctx.setLineDash(s.dash || []); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.textAlign = 'left'; ctx.fillText('最近 2 分钟', padL, h - 4);
+}
+function redrawCharts() {
+  if (detailId === null || $('detail').hidden) return;
+  const n = client.state.byId.get(detailId); if (!n) return;
+  const memPct = n.hist.mem.map(v => v / 10);
+  drawSeries($('c-cpu'), [{ data: n.hist.cpu.map((v) => v / 10), color: 'rgb(59,130,246)' }], { max: 100, unit: (v) => `${v.toFixed(0)}%` });
+  drawSeries($('c-mem'), [{ data: memPct, color: 'rgb(16,185,129)' }], { max: 100, unit: (v) => `${v.toFixed(0)}%` });
+  drawSeries($('c-net'), [{ data: n.hist.rx, color: 'rgb(59,130,246)' }, { data: n.hist.tx, color: 'rgb(168,85,247)', dash: [4, 3] }], { unit: (v) => fmt.bps(v), area: false });
+}
+window.addEventListener('resize', redrawCharts);
+
+// ---------------------------------------------------------------- SDK events
+client.on('site', (site) => {
+  options = site.options || {};
+  $('site-name').textContent = options.siteName || site.title;
+  document.title = options.siteName || site.title;
+  $('logo').src = options.logo || 'logo.svg';
+  $('subtitle').textContent = site.subtitle; $('subtitle').hidden = !site.subtitle;
+  $('footer-text').textContent = options.footer || 'Powered by Server Node Monitor';
+  if (options.defaultView && !localStorage.getItem(VIEW_KEY)) { view = options.defaultView === 'table' ? 'table' : 'cards'; applyView(); }
+});
+client.on('snapshot', () => { renderList(); if (detailId !== null) renderDetail(); });
+client.on('nodes', () => { renderList(); if (detailId !== null) renderDetail(); });
+client.on('update', (state, ids) => {
+  showCounts(state);
+  const next = visible(state).arr.map(n => n.id);
+  if (next.length !== lastVisibleIds.length || next.some((id, i) => id !== lastVisibleIds[i])) renderList();
+  else ids.forEach(patchNode);
+  if (detailId !== null && ids.includes(detailId)) renderDetail();
+});
+client.on('tick', (now, state) => {
+  document.querySelectorAll('[data-id] [data-age]').forEach((el) => { const n = state.byId.get(Number(el.closest('[data-id]').dataset.id)); if (n && n.live.ts) el.textContent = fmt.ago(n.live.ts, now); });
+  if (detailId !== null) { const n = state.byId.get(detailId); if (n && n.live.ts) $('d-age').textContent = `更新于 ${fmt.ago(n.live.ts, now)}`; }
+});
+client.on('connection', ({ status }) => {
+  const el = $('conn');
+  el.className = 'conn ' + (status === 'connected' ? 'ok' : 'bad');
+  el.textContent = { connected: '实时连接正常', connecting: '连接中…', reconnecting: '连接中断,正在重连…', disconnected: '已断开,重试中…' }[status] || status;
+  if (status !== 'connected' && !client.state.nodes.length) renderList();
+});
+
+// deep link (#id) after the first snapshot
+client.on('snapshot', function once() { client.off('snapshot', once); const id = Number(location.hash.slice(1)); if (id && client.state.byId.has(id)) openDetail(id); });
+applyDark(localStorage.getItem(THEME_KEY));
+client.start();
