@@ -306,6 +306,9 @@ WorkingDirectory=$APP_DIR
 EnvironmentFile=$ENV_FILE
 Environment=HOME=$DATA_DIR
 Environment=DOTNET_BUNDLE_EXTRACT_BASE_DIR=$DATA_DIR/.net
+# Theme installation renames the unpacked directory; stage it on the theme volume.
+Environment="TMPDIR=$DATA_DIR/themes/.upload-tmp"
+ExecStartPre=/usr/bin/mkdir -p -m 0700 -- \${TMPDIR}
 ExecStart=$APP_DIR/snm-master
 Restart=always
 RestartSec=3

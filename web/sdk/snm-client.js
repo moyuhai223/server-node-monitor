@@ -146,8 +146,10 @@ function normalizeLive(l, meta) {
   };
 }
 
-function normalizeMeta(n) {
-  return { id: num(n.id), name: n.name || `节点 ${num(n.id)}`, cc: n.cc || '', order: num(n.order), cores: num(n.cores), memMb: num(n.memMb), diskMb: num(n.diskMb), tLimit: num(n.tLimit) };
+function normalizeMeta(n, showSpecs) {
+  const os = showSpecs && typeof n.os === 'string' ? n.os.trim() : '';
+  const osIcon = os && typeof n.osIcon === 'string' && /^[a-z0-9]{1,24}$/.test(n.osIcon) ? n.osIcon : '';
+  return { id: num(n.id), name: n.name || `节点 ${num(n.id)}`, cc: n.cc || '', os, osIcon, order: num(n.order), cores: num(n.cores), memMb: num(n.memMb), diskMb: num(n.diskMb), tLimit: num(n.tLimit) };
 }
 
 function emptyHist() { return { ts: [], cpu: [], mem: [], rx: [], tx: [] }; }
@@ -196,6 +198,9 @@ export function createClient(options = {}) {
       title: site.title ?? state.site.title, subtitle: site.subtitle ?? '', showSpecs: site.showSpecs !== false, showTraffic: site.showTraffic !== false,
       offlineSec: num(site.offlineSec) || 30, theme: site.theme || 'default', options: parsed,
     };
+    if (!next.showSpecs && state.site.showSpecs) {
+      for (const node of state.byId.values()) { node.os = ''; node.osIcon = ''; }
+    }
     state.site = next;
     emit('site', next, state);
     if (opts.autoReload && opts.theme && next.theme !== opts.theme && location.pathname === '/') {
@@ -205,7 +210,7 @@ export function createClient(options = {}) {
   }
 
   function upsertNode(n) {
-    const meta = normalizeMeta(n);
+    const meta = normalizeMeta(n, state.site.showSpecs);
     const existing = state.byId.get(meta.id);
     const node = existing || { ...meta, live: normalizeLive({}, meta), hist: emptyHist() };
     Object.assign(node, meta);

@@ -17,7 +17,7 @@
           </div>
           <n-descriptions :column="3" label-placement="left" class="mt-12" size="small">
             <n-descriptions-item label="主机名">{{ node.hardware.hostname || '—' }}</n-descriptions-item>
-            <n-descriptions-item label="系统">{{ node.hardware.os || '—' }}</n-descriptions-item>
+            <n-descriptions-item label="系统"><OsBadge :hardware="node.hardware" with-label /></n-descriptions-item>
             <n-descriptions-item label="内核">{{ node.hardware.kernel || '—' }}</n-descriptions-item>
             <n-descriptions-item label="架构 / 虚拟化">{{ node.hardware.arch || '—' }} / {{ node.hardware.virt || '物理机或未知' }}</n-descriptions-item>
             <n-descriptions-item label="CPU">{{ node.hardware.cpuModel || '—' }}<span v-if="node.hardware.cpuCores"> · {{ node.hardware.cpuCores }} 核</span></n-descriptions-item>
@@ -117,6 +117,7 @@ import { RULE_NAMES } from '@/constants/snm'
 import { useAppStore, useLiveStore } from '@/store'
 import { VChart } from '@/utils/echarts'
 import { countryName, flagEmoji, formatBps, formatBytes, formatDateTime, formatDuration, formatMb, percentColor } from '@/utils/format'
+import OsBadge from '@/components/snm/OsBadge.vue'
 import api from './api'
 
 const route = useRoute()

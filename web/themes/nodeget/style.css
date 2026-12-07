@@ -73,6 +73,11 @@ html.dark .card { backdrop-filter: none; }
 .dot.off { background: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 25%, transparent); }
 .node-name { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .flag { font-size: 18px; line-height: 1; flex-shrink: 0; }
+.node-region { display: inline-flex; align-items: center; gap: 4px; max-width: 46%; vertical-align: middle; }
+td .node-region { max-width: none; }
+.os-badge { display: inline-grid; place-items: center; width: 24px; height: 24px; color: var(--fg); cursor: help; }
+.os-badge svg { width: 17px; height: 17px; }
+#os-tip { position: fixed; z-index: 60; pointer-events: none; padding: 5px 9px; border-radius: 6px; background: var(--fg); color: var(--bg); max-width: calc(100vw - 16px); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .node-sub { font-family: var(--mono); font-size: 12px; color: var(--muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .metrics { display: flex; flex-direction: column; gap: 10px; }
 .metric .row { display: flex; justify-content: space-between; font-size: 12px; } .metric .row span:first-child { color: var(--muted-fg); } .metric .row span:last-child { font-family: var(--mono); }

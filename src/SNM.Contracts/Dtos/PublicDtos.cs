@@ -56,6 +56,9 @@ public sealed class PublicNodeDto
     [Key("name")] public string Name { get; set; } = "";
     /// <summary>ISO 3166-1 alpha-2 upper-case country code or "".</summary>
     [Key("cc")] public string Cc { get; set; } = "";
+    /// <summary>Allowlisted OS family/release. Empty when specs are hidden or unknown; never the raw agent string.</summary>
+    [Key("os")] public string OsLabel { get; set; } = "";
+    [Key("osIcon")] public string OsIcon { get; set; } = "";
     [Key("order")] public int Order { get; set; }
     [Key("cores")] public ushort Cores { get; set; }
     [Key("memMb")] public uint MemTotalMb { get; set; }

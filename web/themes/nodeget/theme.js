@@ -118,12 +118,21 @@ function metric(label, pct, sub) {
   return `<div class="metric"><div class="row"><span>${label}</span><span>${pctText(pct)}</span></div><div class="bar"><i class="${loadCls(pct)}" style="width:${Math.min(100, Math.max(0, pct || 0))}%"></i></div>${sub ? `<div class="sub" title="${esc(sub)}">${esc(sub)}</div>` : ''}</div>`;
 }
 
+const osIcons = new Set('debian ubuntu windows alpinelinux rockylinux almalinux centos redhat fedora archlinux linuxmint opensuse linux'.split(' '));
+function regionHtml(n, site) {
+  // Older SDKs may carry a label but no icon key. Never use agent text as a URL.
+  const legacyKey = (n.os || '').toLowerCase().split(/[ \/]/, 1)[0];
+  const key = osIcons.has(n.osIcon) ? n.osIcon : osIcons.has(legacyKey) ? legacyKey : 'system';
+  const label = site.showSpecs && n.os ? `<span class="os-badge" role="img" aria-label="操作系统：${esc(n.os)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="os-icons.svg#${key}"/></svg></span>` : '';
+  return `<span class="node-region"><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span>${label}</span>`;
+}
+
 function cardHtml(n, site, now) {
   const l = n.live;
   const spec = specLine(n, site);
   const traffic = trafficText(n, l, site);
   return `<article class="card node ${l.online ? '' : 'off'}" data-id="${n.id}" tabindex="0" role="button">
-    <div class="node-head"><span class="dot ${dotCls(l)}"></span><span class="status-word">${l.online ? '在线' : l.offline ? '离线' : '待上报'}</span><span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span></div>
+    <div class="node-head"><span class="dot ${dotCls(l)}"></span><span class="status-word">${l.online ? '在线' : l.offline ? '离线' : '待上报'}</span><span class="node-name" title="${esc(n.name)}">${esc(n.name)}</span>${regionHtml(n, site)}</div>
     ${spec ? `<div class="node-sub">${esc(spec)}</div>` : ''}
     <div class="metrics">${metric('CPU', l.cpuPct)}${metric('内存', l.memPct, (site.showSpecs ? memText(n, l) : ''))}${metric('磁盘', l.diskPct, (site.showSpecs ? diskText(n, l) : ''))}</div>
     <div class="node-foot">
@@ -139,7 +148,7 @@ function rowHtml(n, site, now) {
   return `<tr class="${l.online ? '' : 'off'}" data-id="${n.id}">
     <td><span class="dot ${dotCls(l)}"></span></td>
     <td class="name"><button type="button" class="row-link">${esc(n.name)}</button></td>
-    <td class="c"><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span></td>
+    <td class="c">${regionHtml(n, site)}</td>
     <td>${specLine(n, site) ? `<span class="badge">${esc(specLine(n, site))}</span>` : '<span class="muted">—</span>'}</td>
     <td>${cellbar(l.cpuPct)}</td><td>${cellbar(l.memPct, (site.showSpecs ? memText(n, l) : ''))}</td><td>${cellbar(l.diskPct, (site.showSpecs ? diskText(n, l) : ''))}</td>
     <td class="mono">${fmt.bps(l.rx)}</td><td class="mono">${fmt.bps(l.tx)}</td>
@@ -148,12 +157,47 @@ function rowHtml(n, site, now) {
   </tr>`;
 }
 
+// A single viewport tooltip avoids clipping inside the scrollable table. Keep node identity, not a stale element, across heartbeats.
+const osTip = $('os-tip');
+let tipId = null;
+const listRoot = () => $(view === 'cards' ? 'cards' : 'rows');
+const rowId = el => el?.closest('[data-id]')?.dataset.id;
+function hideOsTip() { tipId = null; osTip.hidden = true; osTip.textContent = ''; }
+function positionOsTip() {
+  if (!tipId) return;
+  const badge = listRoot().querySelector(`[data-id="${tipId}"] .os-badge`);
+  if (!badge || listRoot().closest('[inert]') || !client.state.site.showSpecs) return hideOsTip();
+  const box = badge.getBoundingClientRect();
+  if (!box.width || box.bottom < 0 || box.top > innerHeight) return hideOsTip();
+  osTip.textContent = badge.getAttribute('aria-label'); osTip.hidden = false;
+  const { width, height } = osTip.getBoundingClientRect();
+  osTip.style.left = `${Math.max(6, Math.min(innerWidth - width - 6, box.left + (box.width - width) / 2))}px`;
+  osTip.style.top = `${box.top >= height + 6 ? box.top - height - 5 : box.bottom + 5}px`;
+}
+for (const root of [$('cards'), $('rows')]) {
+  root.addEventListener('pointerover', e => { const badge = e.target.closest('.os-badge'); if (badge) { tipId = rowId(badge); positionOsTip(); } });
+  root.addEventListener('pointerout', e => { const badge = e.target.closest('.os-badge'); if (badge && !badge.contains(e.relatedTarget)) hideOsTip(); });
+  root.addEventListener('focusin', e => { tipId = rowId(e.target); positionOsTip(); });
+  root.addEventListener('focusout', hideOsTip);
+}
+window.addEventListener('scroll', positionOsTip, true);
+window.addEventListener('resize', positionOsTip);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') hideOsTip(); });
+function afterRowsChanged(focusedId, previousTip) {
+  if (focusedId) {
+    const row = listRoot().querySelector(`[data-id="${focusedId}"]`);
+    const target = view === 'cards' ? row : row?.querySelector('.row-link');
+    if (target && target !== document.activeElement) target.focus({ preventScroll: true });
+  }
+  tipId = previousTip; if (tipId) positionOsTip(); else hideOsTip();
+}
 let lastVisibleIds = [];
 function showCounts(state) {
   $('online-count').textContent = state.nodes.filter(n => n.live.online).length;
   $('total-count').textContent = `/ ${state.nodes.length}`;
 }
 function renderList() {
+  const focusedId = rowId(document.activeElement), previousTip = tipId;
   const state = client.state;
   const { arr, regs } = visible(state);
   renderRegions(regs, state.nodes.length);
@@ -164,17 +208,23 @@ function renderList() {
   else if (!arr.length) { st.hidden = false; st.textContent = '没有匹配的节点'; }
   else st.hidden = true;
   lastVisibleIds = arr.map((n) => n.id);
+  // Drop the inactive view too, so a privacy change cannot leave old labels in the hidden DOM.
+  const inactive = $(view === 'cards' ? 'rows' : 'cards');
+  if (inactive.firstChild) inactive.replaceChildren();
   if (view === 'cards') $('cards').innerHTML = arr.map((n) => cardHtml(n, state.site, now)).join('');
   else $('rows').innerHTML = arr.map((n) => rowHtml(n, state.site, now)).join('');
   $('cards').hidden = view !== 'cards' || !arr.length; $('table').hidden = view !== 'table' || !arr.length;
+  afterRowsChanged(focusedId, previousTip);
 }
 
 function patchNode(id) {
   const n = client.state.byId.get(id);
   if (!n || !lastVisibleIds.includes(id)) return;
+  const focusedId = rowId(document.activeElement), previousTip = tipId;
   const now = Date.now();
   if (view === 'cards') { const el = $('cards').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = cardHtml(n, client.state.site, now); }
   else { const el = $('rows').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = rowHtml(n, client.state.site, now); }
+  if (Number(focusedId) === id || Number(previousTip) === id) afterRowsChanged(focusedId, previousTip);
 }
 
 // open detail from cards/rows
@@ -186,6 +236,7 @@ $('rows').addEventListener('click', openFrom);
 // ---------------------------------------------------------------- detail overlay
 let detailId = null;
 function showDetail(id) {
+  hideOsTip();
   detailId = id; $('detail').hidden = false;
   for (const el of document.querySelectorAll('body > header, body > main, body > footer')) el.inert = true;
   document.body.style.overflow = 'hidden'; renderDetail(); $('detail-back').focus();
@@ -229,6 +280,7 @@ function renderDetail() {
     stat('磁盘', pctText(l.diskPct), (site.showSpecs ? diskText(n, l) : '')),
     stat('下行 / 上行', `${fmt.bps(l.rx)} / ${fmt.bps(l.tx)}`),
     site.showTraffic ? stat('本月流量', fmt.bytes(l.tUsed), n.tLimit > 0 ? `限额 ${fmt.bytes(n.tLimit)} · ${(l.trafficPct || 0).toFixed(1)}%` : '不限') : '',
+    site.showSpecs && n.os ? stat('操作系统', n.os) : '',
     stat('地区', `${fmt.flag(n.cc)} ${fmt.country(n.cc) || '—'}`),
   ].join('');
   $('d-cpu-now').textContent = pctText(l.cpuPct);

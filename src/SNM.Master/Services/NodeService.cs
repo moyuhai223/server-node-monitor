@@ -104,7 +104,7 @@ public sealed class NodeService(
             KeyRotatedAt = meta.KeyRotatedAt,
             Hardware = new NodeHardwareDto
             {
-                Hostname = meta.Hostname, Os = meta.Os, Kernel = meta.Kernel, Arch = meta.Arch, CpuModel = meta.CpuModel, CpuCores = meta.CpuCores,
+                Hostname = meta.Hostname, Os = meta.Os, OsIcon = PublicOsLabel.Describe(meta.Os).Icon, Kernel = meta.Kernel, Arch = meta.Arch, CpuModel = meta.CpuModel, CpuCores = meta.CpuCores,
                 MemTotalMb = meta.MemTotalMb, SwapTotalMb = meta.SwapTotalMb, Disks = n.Disks.Select(NodeDiskDto.From).ToArray(),
                 NetIfs = meta.NetIfs, Virt = meta.Virt, AgentVersion = meta.AgentVersion, ProtocolVersion = meta.ProtocolVersion, BootTimeUtc = n.BootTimeUtc,
             },

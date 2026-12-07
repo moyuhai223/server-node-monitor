@@ -42,6 +42,7 @@ public sealed class NodeHardwareDto
 {
     public string? Hostname { get; set; }
     public string? Os { get; set; }
+    public string OsIcon { get; set; } = "";
     public string? Kernel { get; set; }
     public string? Arch { get; set; }
     public string? CpuModel { get; set; }

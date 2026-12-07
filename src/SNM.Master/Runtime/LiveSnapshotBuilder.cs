@@ -67,11 +67,13 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
     private PublicNodeDto PublicNode(NodeRuntime n, bool withHistory, SettingsSnapshot s)
     {
         var meta = n.Meta;
+        var (os, icon) = s.ShowSpecs ? PublicOsLabel.Describe(meta.Os) : ("", "");
         return new PublicNodeDto
         {
             Id = n.Id,
             Name = meta.PublicName,
             Cc = n.CountryCode,
+            OsLabel = os, OsIcon = icon,
             Order = meta.SortOrder,
             Cores = s.ShowSpecs ? (ushort)Math.Clamp(meta.CpuCores, 0, ushort.MaxValue) : (ushort)0,
             MemTotalMb = s.ShowSpecs ? (uint)Math.Clamp(meta.MemTotalMb, 0, uint.MaxValue) : 0,

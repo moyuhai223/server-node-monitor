@@ -39,6 +39,7 @@ import { FlagName, InstallScriptModal, IpList, MiniBar, NodeFormModal, NodeStatu
 import { STATUS_OPTIONS } from '@/constants/snm'
 import { useLiveStore } from '@/store'
 import { daysLeftTag, formatBps, formatDate, formatMb, formatRelative } from '@/utils/format'
+import OsBadge from '@/components/snm/OsBadge.vue'
 import api from './api'
 
 defineOptions({ name: 'Nodes' })
@@ -127,7 +128,7 @@ const columns = [
   } },
   { title: 'IP', key: 'ips', width: 190, render: r => h(IpList, { ips: r.ips }) },
   { title: '系统', key: 'os', width: 200, render: r => h('div', { class: 'flex-col text-12' }, [
-    h('span', { class: 'truncate' }, r.hardware.os ? `${r.hardware.os.split(' (')[0]} · ${r.hardware.arch || ''}` : '—'),
+    h(OsBadge, { hardware: r.hardware }),
     h('span', { class: 'opacity-50' }, r.hardware.cpuCores ? `${r.hardware.cpuCores} C / ${formatMb(r.hardware.memTotalMb)}` : ''),
   ]) },
   { title: 'CPU', key: 'cpu', width: 130, render: r => h(MiniBar, { value: (L(r)?.cpu ?? r.live?.cpuPermille ?? 0) / 10 }) },

@@ -401,6 +401,8 @@ sequenceDiagram
 | `id` | `Id` | `int` | 节点 Id |
 | `name` | `Name` | `string` | **PublicName** |
 | `cc` | `Cc` | `string` | 国家码(覆盖值优先) |
+| `osIcon` | `OsIcon` | `string` | 白名单图标 ID，与 `os` 同时隐藏；不是地址 |
+| `os` | `OsLabel` | `string` | `showSpecs` 开启时才传已识别的系统名称和简短发行版本；其余传空字符串 |
 | `order` | `Order` | `int` | 排序 |
 | `cores` | `Cores` | `ushort` | `showSpecs=false` 时为 0 |
 | `memMb` | `MemTotalMb` | `uint` | 同上 |
@@ -448,7 +450,7 @@ sequenceDiagram
 
 ### 5.5 脱敏清单(Public Hub 允许出现的字段全集)
 
-`id, name(PublicName), cc, order, cores, memMb, diskMb, tLimit, status, cpu, mem, disk, rx, tx, up, tUsed, ts, hist.*, site.*`。**禁止**:任何 IP、`Hostname`、`AdminRemark`、`Os/Kernel/CpuModel/Virt/AgentVersion`、供应商/价格/到期、`AgentKey`、`RemoteIp`、挂载点名、网卡名、告警内容。`tests/SNM.Master.Tests/PublicHubSanitizationTests` 用反射断言 `PublicSnapshotDto` 树中不存在上述名字的属性,并在集成测试中对序列化字节做子串搜索(节点的 IP、主机名、备注字符串不得出现)。
+`id, name(PublicName), cc, os(脱敏标签), osIcon, order, cores, memMb, diskMb, tLimit, status, cpu, mem, disk, rx, tx, up, tUsed, ts, hist.*, site.*`。**禁止**:任何 IP、`Hostname`、`AdminRemark`、原始 `Os` 字符串及 `Kernel/CpuModel/Virt/AgentVersion`、供应商/价格/到期、`AgentKey`、`RemoteIp`、挂载点名、网卡名、告警内容。`tests/SNM.Master.Tests/PublicHubSanitizationTests` 用反射断言 `PublicSnapshotDto` 树中不存在上述名字的属性,并在集成测试中对序列化字节做子串搜索(节点的 IP、主机名、备注字符串不得出现)。
 
 ---
 
@@ -1030,6 +1032,8 @@ public sealed class PublicNodeDto
     [Key("id")] public int Id { get; set; }
     [Key("name")] public string Name { get; set; } = "";   // PublicName only
     [Key("cc")] public string Cc { get; set; } = "";
+    [Key("os")] public string OsLabel { get; set; } = "";
+    [Key("osIcon")] public string OsIcon { get; set; } = "";
     [Key("order")] public int Order { get; set; }
     [Key("cores")] public ushort Cores { get; set; }
     [Key("memMb")] public uint MemTotalMb { get; set; }

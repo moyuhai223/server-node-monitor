@@ -32,6 +32,12 @@ public sealed class PublicDtoLeakTests
     {
         foreach (var p in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
+            if (type == typeof(PublicNodeDto) && (p.Name is nameof(PublicNodeDto.OsLabel) or nameof(PublicNodeDto.OsIcon)))
+            {
+                Assert.Equal(typeof(string), p.PropertyType);
+                Assert.Equal(p.Name == nameof(PublicNodeDto.OsLabel) ? "os" : "osIcon", p.GetCustomAttribute<KeyAttribute>()?.StringKey);
+                continue; // Only this sanitized projection; raw Os, Kernel, etc. remain forbidden.
+            }
             if (Allowed.Contains(p.Name)) continue;
             var lower = p.Name.ToLowerInvariant();
             foreach (var frag in ForbiddenFragments)

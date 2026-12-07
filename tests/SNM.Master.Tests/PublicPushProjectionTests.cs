@@ -23,6 +23,8 @@ public class PublicPushProjectionTests
             Assert.Equal(visible.Id, item.Id);
             Assert.Equal(enabled ? 300UL : 0UL, item.TrafficUsedBytes);
             Assert.Equal(19UL, item.RxBps);
+            Assert.Equal(enabled ? "debian" : "", row.OsIcon);
+            Assert.Equal(enabled ? "Debian 12" : "", row.OsLabel);
             Assert.Equal(enabled ? 8 : 0, row.Cores);
             Assert.Equal(enabled ? 5000UL : 0UL, row.TrafficLimitBytes);
             Assert.Equal(item.TrafficUsedBytes, row.Live.TrafficUsedBytes);

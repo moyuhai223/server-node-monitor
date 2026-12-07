@@ -108,12 +108,14 @@ state.nodes  = Node[]            // 已按 order, id 排序
 state.byId   = Map<id, Node>
 state.connection, state.lastUpdate, state.serverTs, state.sdkVersion
 
-Node = { id, name, cc, order, cores, memMb, diskMb, tLimit, live, hist }
+Node = { id, name, cc, os, osIcon, order, cores, memMb, diskMb, tLimit, live, hist }
 live = { status, online, offline, unknown,
          cpu, mem, disk (千分比 0–1000), cpuPct, memPct, diskPct (0–100),
          rx, tx (B/s), up (秒), tUsed (字节), trafficPct (0–100 或 null), ts (最后上报 Unix ms) }
 hist = { ts[], cpu[], mem[], rx[], tx[] }   // 最近 60 点(在线时每 2 秒一点)
 ```
+
+`node.os` 是可选的公开系统短标签（例如 `Debian 12` 或 `Windows Server 2022`）。关闭 `showSpecs` 或未识别时为 `""`，旧 SDK 可能没有这个字段。`node.osIcon` 是用于本地图标的可选标识（例如 `debian`）；与 `os` 一同隐藏，不是 URL。不要从主机名或管理 API 推断系统。
 
 **这是访客可见的全部数据**:没有 IP、主机名、备注、财务、密钥。主题不能也不需要调用 `/api/*`。
 
