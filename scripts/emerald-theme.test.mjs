@@ -45,11 +45,20 @@ test('release and Docker build the optional source with a frozen lockfile', asyn
 });
 
 
-test('node card shows the host operating system beside the region flag', async () => {
-  const card = await readFile(new URL('../web/emerald-snm/src/components/NodeCard.vue', import.meta.url), 'utf8');
-  assert.match(card, /getOSImage\(props\.node\.os\)/);
-  assert.match(card, /getOSName\(props\.node\.os\)/);
-  assert.match(card, /操作系统：\$\{getOSName\(props\.node\.os\)\}/);
+test('Emerald forwards only the public OS label while specs are enabled', () => {
+  const sample = {...node, os:'Debian 12', osIcon:'debian', kernel:'private', hostname:'private'};
+  assert.equal(toMonitorNode(sample,{showSpecs:true}).os,'Debian 12');
+  for (const site of [{showSpecs:false},{}]) assert.equal(toMonitorNode(sample,site).os,'');
+  for (const os of [null, undefined, 42, ' ']) assert.equal(toMonitorNode({...sample,os},{showSpecs:true}).os,'');
+  const result=toMonitorNode(sample,{showSpecs:true});
+  assert.equal(result.kernel,''); assert.equal(result.hostname,undefined);
+});
+test('Emerald card and list use the same full-label badge and details retain the release', async () => {
+  const read = (s) => readFile(new URL('../web/emerald-snm/src/'+s,import.meta.url),'utf8');
+  for (const view of ['NodeCard','NodeList']) assert.match(await read('components/'+view+'.vue'), /<OsBadge :os="(?:props\.)?node\.os"/);
+  const badge=await read('components/OsBadge.vue');
+  assert.match(badge,/v-if="os"/); assert.match(badge,/getOSImage\(os\)/); assert.match(badge,/操作系统：\$\{os\}/);
+  assert.match(await read('views/InstanceDetail.vue'), /label:'操作系统',value:data\.value\.os/);
 });
 test('footer links to SNM source while preserving the Emerald upstream credit', async () => {
   const footer = await readFile(new URL('../web/emerald-snm/src/components/Footer.vue', import.meta.url), 'utf8');

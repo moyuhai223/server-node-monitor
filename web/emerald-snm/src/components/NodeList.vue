@@ -12,7 +12,7 @@ import { useNodeFormatters } from '@/composables/useNodeFormatters'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, getStatus } from '@/utils/helper'
 import { formatOfflineTime, getCustomTags, getMemPercentage, getDiskPercentage, getPriceTags, getRemainingTimeTagClass, getRemarkTags, getTrafficUsed, getTrafficUsedPercentage, hasRegion, showTrafficProgress } from '@/utils/nodeHelpers'
-import { getOSImage, getOSName } from '@/utils/osImageHelper'
+import OsBadge from '@/components/OsBadge.vue'
 import { getFlagSrc, getRegionDisplayName } from '@/utils/regionHelper'
 
 interface ColumnConfig {
@@ -193,6 +193,7 @@ function getRowTransitionStyle(index: number): Record<string, string> {
                     v-if="hasRegion(node.region)" :src="getFlagSrc(node.region)"
                     :alt="getRegionDisplayName(node.region)" class="size-5 rounded-sm"
                   >
+                  <OsBadge :os="node.os" />
                   <span class="truncate">{{ node.name }}</span>
                 </div>
                 <div v-if="getRemarkTags(node.public_remark).length > 0" class="flex flex-wrap gap-1 items-center">
@@ -254,11 +255,6 @@ function getRowTransitionStyle(index: number): Record<string, string> {
                   @keydown.enter.stop.prevent="openPingDialog(node)"
                   @keydown.space.stop.prevent="openPingDialog(node)"
                 />
-              </div>
-
-              <!-- 操作系统 -->
-              <div v-else-if="col.key === 'os'" class="flex justify-center">
-                <img :src="getOSImage(node.os)" :alt="getOSName(node.os)" class="size-4">
               </div>
 
               <!-- CPU -->

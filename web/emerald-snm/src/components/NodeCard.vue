@@ -12,7 +12,7 @@ import { useNodePingDisplay } from '@/composables/useNodePingDisplay'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, getStatus } from '@/utils/helper'
 import { formatOfflineDuration, getCustomTags, getDiskPercentage, getMemPercentage, getPriceTags, getRemainingTimeTagClass, getRemarkTags, getTrafficUsed, getTrafficUsedPercentage, hasRegion, showTrafficProgress } from '@/utils/nodeHelpers'
-import { getOSImage, getOSName } from '@/utils/osImageHelper'
+import OsBadge from '@/components/OsBadge.vue'
 import { getFlagSrc, getRegionDisplayName } from '@/utils/regionHelper'
 
 const props = defineProps<{ node: NodeData }>()
@@ -91,18 +91,7 @@ function openPingDialog() {
           v-if="hasRegion(props.node.region)" :src="getFlagSrc(props.node.region)"
           :alt="getRegionDisplayName(props.node.region)" class="size-5 shrink-0"
         >
-        <div
-          v-if="props.node.os"
-          class="flex min-w-0 max-w-32 items-center gap-1 text-xs text-muted-foreground"
-          :title="`操作系统：${getOSName(props.node.os)}`"
-        >
-          <img
-            :src="getOSImage(props.node.os)"
-            :alt="getOSName(props.node.os)"
-            class="size-4 shrink-0 object-contain"
-          >
-          <span class="truncate">{{ getOSName(props.node.os) }}</span>
-        </div>
+        <OsBadge :os="props.node.os" />
       </div>
     </template>
 

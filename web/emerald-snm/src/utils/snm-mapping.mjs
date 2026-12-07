@@ -16,7 +16,8 @@ export function toMonitorNode(node, site = {}, now = Date.now()) {
     last_seen_ago: l.ts ? Math.max(0, (now-l.ts)/1000) : null,
     cpu_cores: site.showSpecs === false ? 0 : node.cores || 0, mem_total: mem, disk_total: disk,
     metrics: l.ts ? { uptime:l.up || 0, cpu:(l.cpu || 0)/10, load:[], mem_total:mem, mem_used:mem*(l.mem || 0)/1000, mem_percent:(l.mem || 0)/10, disk_total:disk, disk_used:disk*(l.disk || 0)/1000, disk_percent:(l.disk || 0)/10, net_rx:l.rx || 0, net_tx:l.tx || 0 } : null,
-    os:'', kernel:'', arch:'', virt:'', cpu_name:'', agent_version:'',
+    // Only the public SDK label, never the agent banner or a guessed host OS.
+    os:site.showSpecs === true && typeof node.os === 'string' ? node.os.trim() : '', kernel:'', arch:'', virt:'', cpu_name:'', agent_version:'',
     traffic_limit:site.showTraffic === false ? 0 : node.tLimit || 0, traffic_mode:'sum', month_used:site.showTraffic === false ? undefined : l.tUsed,
   };
 }

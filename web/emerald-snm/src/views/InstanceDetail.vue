@@ -56,6 +56,7 @@ const hardwareInfo = computed<InfoItem[]>(() => [
  {label:'国家 / 地区',value:getRegionDisplayName(data.value?.region || ''),icon:'tabler:world'},
 ])
 const systemInfo = computed<InfoItem[]>(() => [
+ ...(data.value?.os ? [{label:'操作系统',value:data.value.os,icon:'tabler:device-desktop'}] : []),
  {label:'运行时间',value:formatUptime(data.value?.uptime ?? 0,'minute'),icon:'icon-park-outline:timer'},
  {label:'最后上报',value:data.value?.time ? formatDateTime(data.value.time) : '等待上报',icon:'icon-park-outline:time'},
 ])
