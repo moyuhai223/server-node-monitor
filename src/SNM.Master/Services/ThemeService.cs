@@ -23,9 +23,13 @@ public sealed class ThemeManifest
 
 public sealed record ThemeInfo(string Id, string Name, string Version, string? Author, string? Description, string? Homepage, string Entry, string? Preview, int Sdk, bool BuiltIn, string Directory)
 {
+    // Reloading a registry invalidates cached assets even on coarse-timestamp filesystems.
+    internal Guid CacheGeneration { get; } = Guid.NewGuid();
+    public bool OverridesBuiltIn { get; init; }
+
     public object ToDto(bool active) => new
     {
-        id = Id, name = Name, version = Version, author = Author, description = Description, homepage = Homepage, entry = Entry, sdk = Sdk, builtIn = BuiltIn, active,
+        id = Id, name = Name, version = Version, author = Author, description = Description, homepage = Homepage, entry = Entry, sdk = Sdk, builtIn = BuiltIn, overridesBuiltIn = OverridesBuiltIn, active,
         url = $"/themes/{Id}/", preview = Preview is null ? null : $"/themes/{Id}/{Preview}",
     };
 }
@@ -50,7 +54,10 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
 
     private readonly Lock _sync = new();
     private volatile Dictionary<string, ThemeInfo> _themes = new(StringComparer.Ordinal);
-    private bool _loaded;
+    private volatile bool _loaded;
+    private readonly SemaphoreSlim _mutations = new(1, 1);
+    private bool SeparateRoots => !Path.TrimEndingDirectorySeparator(Path.GetFullPath(UserDir)).Equals(
+        Path.TrimEndingDirectorySeparator(Path.GetFullPath(BuiltInDir)), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     public string BuiltInDir
     {
@@ -112,7 +119,19 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
     {
         var map = new Dictionary<string, ThemeInfo>(StringComparer.Ordinal);
         Scan(BuiltInDir, builtIn: true, map);
-        Scan(UserDir, builtIn: false, map);
+        if (SeparateRoots)
+        {
+            // A stop between the two directory renames must not lose a previous installation.
+            var backups = Path.Combine(UserDir, ".previous");
+            if (Directory.Exists(backups))
+                foreach (var backup in Directory.EnumerateDirectories(backups))
+                {
+                    var id = Path.GetFileName(backup);
+                    var final = Path.Combine(UserDir, id);
+                    if (IdRule.IsMatch(id) && !Directory.Exists(final)) Directory.Move(backup, final);
+                }
+            Scan(UserDir, builtIn: false, map);
+        }
         _themes = map;
         logger.LogInformation("Themes loaded: {Themes} (built-in dir {BuiltIn}, user dir {User})", string.Join(", ", map.Keys), BuiltInDir, UserDir);
     }
@@ -122,6 +141,7 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
         if (!Directory.Exists(root)) return;
         foreach (var dir in Directory.EnumerateDirectories(root))
         {
+            if (!builtIn && !IdRule.IsMatch(Path.GetFileName(dir))) continue; // never register staging or backups
             var manifestPath = Path.Combine(dir, "theme.json");
             if (!File.Exists(manifestPath)) continue;
             try
@@ -130,12 +150,9 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
                 var error = Validate(manifest, dir);
                 if (error is not null) { logger.LogWarning("Theme at {Dir} ignored: {Error}", dir, error); continue; }
                 var m = manifest!;
-                if (map.TryGetValue(m.Id, out var existing) && existing.BuiltIn)
-                {
-                    logger.LogWarning("User theme {Id} at {Dir} ignored: a built-in theme has the same id", m.Id, dir);
-                    continue;
-                }
-                map[m.Id] = new ThemeInfo(m.Id, m.Name, m.Version, m.Author, m.Description, m.Homepage, m.Entry, m.Preview, m.Sdk, builtIn, Path.GetFullPath(dir));
+                if (!builtIn && Path.GetFileName(dir) != m.Id) continue;
+                var overlay = !builtIn && map.TryGetValue(m.Id, out var existing) && existing.BuiltIn;
+                map[m.Id] = new ThemeInfo(m.Id, m.Name, m.Version, m.Author, m.Description, m.Homepage, m.Entry, m.Preview, m.Sdk, builtIn, Path.GetFullPath(dir)) { OverridesBuiltIn = overlay };
             }
             catch (JsonException ex)
             {
@@ -148,11 +165,11 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
     public static string? Validate(ThemeManifest? m, string dir)
     {
         if (m is null) return "theme.json 为空";
-        if (!IdRule.IsMatch(m.Id)) return "id 须为 2–32 位小写字母、数字或短横线";
+        if (string.IsNullOrEmpty(m.Id) || !IdRule.IsMatch(m.Id)) return "id 须为 2–32 位小写字母、数字或短横线";
         if (string.IsNullOrWhiteSpace(m.Name) || m.Name.Length > 64) return "name 不能为空且不超过 64 字符";
-        if (m.Version.Length > 32) return "version 过长";
+        if (m.Version is null || m.Version.Length > 32) return "version 过长";
         if (m.Sdk > SupportedSdk) return $"主题需要 SDK {m.Sdk},当前 Master 支持 {SupportedSdk}";
-        if (m.Entry.Contains("..") || m.Entry.StartsWith('/') || !m.Entry.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return "entry 必须是主题目录内的 .html 文件";
+        if (string.IsNullOrEmpty(m.Entry) || m.Entry.Contains("..") || m.Entry.StartsWith('/') || !m.Entry.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return "entry 必须是主题目录内的 .html 文件";
         if (!File.Exists(Path.Combine(dir, m.Entry))) return $"入口文件 {m.Entry} 不存在";
         if (m.Preview is { Length: > 0 } && (m.Preview.Contains("..") || m.Preview.StartsWith('/'))) return "preview 路径非法";
         return null;
@@ -178,7 +195,8 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
     public async Task<ThemeInfo> InstallAsync(Stream zipStream, CancellationToken ct)
     {
         var maxBytes = options.Value.Themes.MaxUploadBytes;
-        var temp = Path.Combine(Path.GetTempPath(), "snm-theme-" + Guid.NewGuid().ToString("N"));
+        if (!SeparateRoots) throw ApiException.BadRequest("上传目录不能与内置主题目录相同");
+        var temp = Path.Combine(UserDir, ".staging", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
         try
         {
@@ -212,23 +230,40 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
             var error = Validate(manifest, temp);
             if (error is not null) throw ApiException.BadRequest($"theme.json 无效: {error}");
             var id = manifest!.Id;
-            if (Get(id) is { BuiltIn: true }) throw ApiException.Business(409, 409, $"主题 id \"{id}\" 与内置主题冲突,请改名");
-
-            Directory.CreateDirectory(UserDir);
+            // Stage and rename on the same volume. Built-in program files are never changed.
             var final = Path.Combine(UserDir, id);
-            var old = final + ".old";
-            lock (_sync)
+            var previous = Path.Combine(UserDir, ".previous", id);
+            await _mutations.WaitAsync(ct);
+            try
             {
-                if (Directory.Exists(old)) Directory.Delete(old, true);
-                if (Directory.Exists(final)) Directory.Move(final, old);
-                Directory.Move(temp, final);
-                if (Directory.Exists(old)) Directory.Delete(old, true);
-                ReloadCore();
-                _loaded = true;
+                ct.ThrowIfCancellationRequested();
+                lock (_sync)
+                {
+                    ReloadCore(); // also recover an interrupted prior rename
+                    Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
+                    if (Directory.Exists(previous)) Directory.Delete(previous, true);
+                    if (Directory.Exists(final)) Directory.Move(final, previous);
+                    try { Directory.Move(temp, final); ReloadCore(); _loaded = true; }
+                    catch { UndoPromotion(final, previous); throw; }
+                }
+                try
+                {
+                    if (id is "nodeget" or "emerald")
+                        await settings.SwitchThemeIfCurrentAsync(id + "-snm", id, CancellationToken.None);
+                }
+                catch { lock (_sync) UndoPromotion(final, previous); throw; }
+                if (Directory.Exists(previous))
+                {
+                    try { Directory.Delete(previous, true); }
+                    catch (IOException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
+                    catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
+                }
+                logger.LogInformation("Theme {Id} v{Version} installed to {Dir}", id, manifest.Version, final);
+                return Get(id)!;
             }
-            logger.LogWarning("Theme {Id} v{Version} installed to {Dir}", id, manifest.Version, final);
-            return Get(id)!;
+            finally { _mutations.Release(); }
         }
+        catch (JsonException) { throw ApiException.BadRequest("theme.json 不是有效的主题清单"); }
         catch (InvalidDataException ex)
         {
             throw ApiException.BadRequest("不是有效的 zip 文件: " + ex.Message);
@@ -239,16 +274,31 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
         }
     }
 
+    private void UndoPromotion(string final, string previous)
+    {
+        if (Directory.Exists(final)) Directory.Delete(final, true);
+        if (Directory.Exists(previous)) Directory.Move(previous, final);
+        ReloadCore();
+    }
+
     public async Task DeleteAsync(string id, CancellationToken ct)
     {
-        var theme = Get(id) ?? throw ApiException.NotFound("主题不存在");
-        if (theme.BuiltIn) throw ApiException.Business(400, 400, "内置主题不能删除");
-        if (ActiveId == id) await settings.SetInternalAsync("site.theme", SettingsService.J(DefaultId), ct);
-        lock (_sync)
+        await _mutations.WaitAsync(ct);
+        try
         {
-            if (Directory.Exists(theme.Directory)) Directory.Delete(theme.Directory, true);
-            ReloadCore();
+            var theme = Get(id) ?? throw ApiException.NotFound("主题不存在");
+            if (theme.BuiltIn) throw ApiException.Business(400, 400, "内置主题不能删除");
+            lock (_sync)
+            {
+                var previous = Path.Combine(UserDir, ".previous", id);
+                if (Directory.Exists(previous)) Directory.Delete(previous, true);
+                if (Directory.Exists(theme.Directory)) Directory.Delete(theme.Directory, true);
+                ReloadCore();
+            }
+            if (!theme.OverridesBuiltIn)
+                await settings.SwitchThemeIfCurrentAsync(id, DefaultId, CancellationToken.None);
+            logger.LogInformation("Theme {Id} removed from {Dir}", id, theme.Directory);
         }
-        logger.LogWarning("Theme {Id} deleted", id);
+        finally { _mutations.Release(); }
     }
 }

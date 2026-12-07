@@ -4,7 +4,7 @@
 
 在开发服务器打开 `/themes/nodeget/` 预览，或在 **系统设置 → 大屏主题** 启用。可按节点名称、国家代码或地区名搜索；实时排序默认在线优先。点击节点或通过键盘打开详情，可查看 SDK 保留的最近 60 个采样点，而不是 24 小时历史。
 
-发布包 `snm-theme-nodeget-snm-1.2.1.zip` 使用独立 ID `nodeget-snm`。已有内置 NodeGet 时，可直接启用内置版；如需单独更新，在 **系统设置 → 大屏主题** 上传此 ZIP，选择 **NodeGet 风格 · 独立版** 后保存。不会覆盖内置主题。打包命令：`bash scripts/pack-theme.sh --standalone web/themes/nodeget`。
+Master v1.2.17 起，上传 `snm-theme-nodeget-<版本>.zip` 即可按 ID `nodeget` 覆盖升级。已启用 `nodeget-snm` 时会自动切回 `nodeget`，保留旧目录和主题参数；当前是其他主题则不会切换。打包：`bash scripts/pack-theme.sh web/themes/nodeget`。
 
 主题参数可选，例如 `{"defaultView":"table","siteName":"基础设施状态","footer":"运维状态页"}`。已手动选择的卡片/表格视图和深浅色会保存在该浏览器。是否展示硬件规格和流量遵从站点设置。
 

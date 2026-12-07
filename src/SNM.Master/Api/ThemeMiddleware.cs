@@ -43,7 +43,12 @@ public sealed class ThemeMiddleware(RequestDelegate next, ThemeService themes)
             rel = path.TrimStart('/');
         }
 
-        if (!ThemeService.TryMapFile(theme, rel, out var file)) { await next(ctx); return; }
+        if (!ThemeService.TryMapFile(theme, rel, out var file))
+        {
+            // A same-ID upload is a complete replacement, not a merge with wwwroot/themes/<id>.
+            if (path.StartsWith("/themes/", StringComparison.OrdinalIgnoreCase)) { ctx.Response.StatusCode = StatusCodes.Status404NotFound; return; }
+            await next(ctx); return;
+        }
 
         if (!ContentTypes.TryGetContentType(file, out var contentType)) contentType = "application/octet-stream";
         if (contentType.StartsWith("text/", StringComparison.Ordinal) || contentType.Contains("javascript") || contentType.Contains("json") || contentType.Contains("svg"))
@@ -53,10 +58,10 @@ public sealed class ThemeMiddleware(RequestDelegate next, ThemeService themes)
         var mounted = path.StartsWith("/themes/", StringComparison.OrdinalIgnoreCase);
         var isEntry = contentType.StartsWith("text/html", StringComparison.Ordinal) && (rel.Length == 0 || string.Equals(rel, theme.Entry, StringComparison.OrdinalIgnoreCase));
         var info = new FileInfo(file);
-        var etag = $"\"{theme.Id}-{(mounted ? "m" : "r")}-{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}\"";
+        var etag = $"\"{theme.Id}-{theme.CacheGeneration:N}-{(mounted ? "m" : "r")}-{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}\"";
         ctx.Response.Headers.ETag = etag;
         ctx.Response.Headers.LastModified = info.LastWriteTimeUtc.ToString("R");
-        ctx.Response.Headers.CacheControl = isEntry ? "no-cache" : mounted ? "public, max-age=600" : "no-cache";
+        ctx.Response.Headers.CacheControl = "no-cache"; // same-ID upgrades keep the same CSS, JS and image URLs
         ctx.Response.Headers["X-SNM-Theme"] = theme.Id;
         var inm = ctx.Request.Headers.IfNoneMatch;
         if (inm.Count > 0 && inm.Any(v => v is not null && v.Split(',').Select(x => x.Trim()).Contains(etag)))

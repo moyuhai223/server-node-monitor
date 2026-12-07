@@ -33,7 +33,7 @@ my-theme/
 
 ```json
 {
-  "id": "my-theme",          // 2–32 位小写字母/数字/短横线,全局唯一;不能与内置主题重名
+  "id": "my-theme",          // 2–32 位小写字母/数字/短横线,稳定的升级标识；与内置同名时覆盖内置版
   "name": "我的主题",
   "version": "1.0.0",
   "author": "you",
@@ -133,9 +133,13 @@ hist = { ts[], cpu[], mem[], rx[], tx[] }   // 最近 60 点(在线时每 2 秒�
 |---|---|---|
 | GET | `/api/settings/themes` | `{ active, sdk, userDir, items[] }` |
 | POST | `/api/settings/themes` | multipart `file`(zip)或 `application/zip` 原始体;同 id 覆盖,返回 201 |
-| DELETE | `/api/settings/themes/{id}` | 删除用户主题(内置不可删;正在使用时回退到 default) |
+| DELETE | `/api/settings/themes/{id}` | 移除上传版本；有同 ID 内置版则恢复它，否则活动主题回退到 default |
 | POST | `/api/settings/themes/reload` | 重新扫描目录(手动复制主题到 `<DataDir>/themes/` 后使用) |
 | PATCH | `/api/settings` | `{ "site": { "theme": "<id>", "themeOptions": "{...}" } }` 切换/配置 |
+
+自 Master **v1.2.17** 起，主题包的 ID 在版本间保持不变。相同 ID 的上传内容整包替换，不合并旧资源；内置文件原封不动，优先使用数据目录的完整覆盖版，重启或升级 Master 后仍有效。管理员可点「恢复内置版」去掉覆盖层。上传新包前先校验；坏包不会动当前主题。已打开的同 ID 页面刷新即可看到新版。
+
+官方包固定使用 `nodeget`、`emerald`。当且仅当当前启用了对应的 `nodeget-snm` 或 `emerald-snm` 时，成功上传新版才会自动将 `site.theme` 切回原 ID。`site.themeOptions` 不变，旧版目录不会删除。仅升级 Master 不会强制切换独立版。
 
 切换主题后 Master 通过 Public Hub 推送新快照,SDK 检测到 `site.theme` 与自身不一致即 reload,访客无需刷新。
 

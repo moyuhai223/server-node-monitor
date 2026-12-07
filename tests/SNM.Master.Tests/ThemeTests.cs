@@ -87,6 +87,67 @@ public class ThemeTests(MasterFactory factory) : IClassFixture<MasterFactory>
         Assert.Equal("default", factory.Services.GetRequiredService<ThemeService>().ActiveId);
     }
 
+    private static byte[] Revision(string id, string version) => Zip(
+        ("theme.json", JsonSerializer.Serialize(new { id, name = id, version, entry = "index.html" })),
+        ("index.html", $"<html><head></head><body>{id} {version}</body></html>"), ("theme.js", version));
+
+    [Theory]
+    [InlineData("nodeget")]
+    [InlineData("emerald")]
+    public async Task UpgradeKeepsIdentityAndMigratesOnlyTheActiveLegacyId(string id)
+    {
+        var auth = await factory.LoginAsync();
+        var anon = factory.CreateClient();
+        var service = factory.Services.GetRequiredService<ThemeService>();
+        var bundled = service.Get(id);
+        var alias = id + "-snm";
+        const string opts = "{\"accent\":\"blue\"}";
+        try
+        {
+            (await auth.PostAsync("/api/settings/themes", Form(Revision(alias, "old")))).EnsureSuccessStatusCode();
+            (await auth.PatchJsonAsync("/api/settings", new { site = new { theme = alias, themeOptions = opts } })).EnsureSuccessStatusCode();
+            Assert.Equal(HttpStatusCode.Created, (await auth.PostAsync("/api/settings/themes", Form(Revision(id, "one")))).StatusCode);
+            Assert.Equal(id, service.ActiveId);
+            Assert.Equal(opts, factory.Services.GetRequiredService<SettingsService>().Snapshot.ThemeOptions);
+            Assert.Contains(alias + " old", await anon.GetStringAsync($"/themes/{alias}/"));
+            Assert.Contains(id + " one", await anon.GetStringAsync("/"));
+            using var oldAsset = await anon.GetAsync($"/themes/{id}/theme.js");
+            Assert.True(oldAsset.Headers.CacheControl?.NoCache);
+            var assetPath = Path.Combine(service.UserDir, id, "theme.js");
+            var oldTime = File.GetLastWriteTimeUtc(assetPath);
+            Assert.Equal(HttpStatusCode.Created, (await auth.PostAsync("/api/settings/themes", Form(Revision(id, "two")))).StatusCode);
+            File.SetLastWriteTimeUtc(assetPath, oldTime); // same filename, length and timestamp
+            using var conditional = new HttpRequestMessage(HttpMethod.Get, $"/themes/{id}/theme.js");
+            conditional.Headers.IfNoneMatch.Add(oldAsset.Headers.ETag!);
+            using var newAsset = await anon.SendAsync(conditional);
+            Assert.Equal(HttpStatusCode.OK, newAsset.StatusCode);
+            Assert.Equal("two", await newAsset.Content.ReadAsStringAsync());
+            Assert.Equal(HttpStatusCode.BadRequest, (await auth.PostAsync("/api/settings/themes", Form(Zip(("theme.json", "{"))))).StatusCode);
+            // Simulate a stop after saving the previous installation and before promoting the next one.
+            Directory.Move(Path.Combine(service.UserDir, id), Path.Combine(service.UserDir, ".previous", id));
+            service.Reload();
+            Assert.Contains(id + " two", await anon.GetStringAsync("/"));
+            Assert.Equal(1, service.All.Count(t => t.Id == id));
+            Assert.Equal(bundled is not null, service.Get(id)!.OverridesBuiltIn);
+            if (id == "nodeget") Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync("/themes/nodeget/os-icons.svg")).StatusCode);
+            (await auth.DeleteAsync($"/api/settings/themes/{id}")).EnsureSuccessStatusCode();
+            Assert.Equal(bundled is null ? ThemeService.DefaultId : id, service.ActiveId);
+            Assert.Equal(bundled?.Directory, service.Get(id)?.Directory);
+            Assert.True(File.Exists(Path.Combine(service.UserDir, alias, "theme.json")));
+            // Uploading another theme must not select it or change the options.
+            (await auth.PatchJsonAsync("/api/settings", new { site = new { theme = "minimal" } })).EnsureSuccessStatusCode();
+            (await auth.PostAsync("/api/settings/themes", Form(Revision(id, "three")))).EnsureSuccessStatusCode();
+            Assert.Equal("minimal", service.ActiveId);
+            Assert.Equal(opts, factory.Services.GetRequiredService<SettingsService>().Snapshot.ThemeOptions);
+        }
+        finally
+        {
+            await auth.PatchJsonAsync("/api/settings", new { site = new { theme = "default", themeOptions = "" } });
+            if (service.Get(id) is { BuiltIn: false }) await auth.DeleteAsync($"/api/settings/themes/{id}");
+            await auth.DeleteAsync($"/api/settings/themes/{alias}");
+        }
+    }
+
     [Fact]
     public async Task RejectsDangerousOrIncompatiblePackages()
     {
@@ -106,9 +167,6 @@ public class ThemeTests(MasterFactory factory) : IClassFixture<MasterFactory>
 
         var (s3, _) = await Post(Zip(("index.html", "<html></html>")));
         Assert.Equal(HttpStatusCode.BadRequest, s3);
-
-        var (s4, m4) = await Post(Zip(("theme.json", """{"id":"default","name":"x","entry":"index.html"}"""), ("index.html", "<html></html>")));
-        Assert.Equal(HttpStatusCode.Conflict, s4); Assert.Contains("内置", m4);
 
         var (s5, m5) = await Post(Zip(("theme.json", """{"id":"future","name":"x","entry":"index.html","sdk":99}"""), ("index.html", "<html></html>")));
         Assert.Equal(HttpStatusCode.BadRequest, s5); Assert.Contains("SDK", m5);

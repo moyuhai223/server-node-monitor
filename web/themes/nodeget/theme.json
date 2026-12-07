@@ -1,7 +1,7 @@
 {
   "id": "nodeget",
   "name": "NodeGet 风格",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "author": "Server Node Monitor",
   "description": "参考 NodeGet-StatusShow 的公开探针页:玻璃导航栏、搜索/排序/卡片-表格切换、地区筛选、负载配色进度条、节点详情覆盖层。",
   "homepage": "https://github.com/NodeSeekDev/NodeGet-StatusShow",

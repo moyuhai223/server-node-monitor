@@ -1,7 +1,7 @@
 <template>
   <div>
     <n-alert type="info" class="mb-12" :show-icon="false">
-      当前大屏使用主题 <b>{{ activeTheme?.name || active }}</b>。切换或上传后大屏会自动重新加载;主题开发指南见仓库 <code>docs/THEMES.md</code>,打包命令 <code>scripts/pack-theme.sh</code>。
+      当前大屏使用主题 <b>{{ activeTheme?.name || active }}</b>。上传同 ID 会升级原主题，保留选择和参数；已打开的大屏刷新即可加载新版。主题开发指南见仓库 <code>docs/THEMES.md</code>,打包命令 <code>scripts/pack-theme.sh</code>。
     </n-alert>
     <n-grid :cols="4" :x-gap="12" :y-gap="12" responsive="screen" item-responsive>
       <n-gi v-for="t in items" :key="t.id" span="4 s:2 l:1">
@@ -14,6 +14,7 @@
             <span class="font-medium">{{ t.name }}</span>
             <n-space :size="4">
               <n-tag v-if="t.active" size="tiny" type="success" :bordered="false">使用中</n-tag>
+              <n-tag v-if="t.overridesBuiltIn" size="tiny" :bordered="false">已覆盖内置版</n-tag>
               <n-tag v-if="t.builtIn" size="tiny" :bordered="false">内置</n-tag>
               <n-tag size="tiny" :bordered="false">v{{ t.version }}</n-tag>
             </n-space>
@@ -23,7 +24,7 @@
           <div class="mt-10 flex gap-6">
             <n-button size="small" type="primary" :disabled="t.active" @click="activate(t)">{{ t.active ? '使用中' : '启用' }}</n-button>
             <n-button size="small" tag="a" :href="t.url" target="_blank">预览</n-button>
-            <n-button v-if="!t.builtIn" size="small" type="error" quaternary @click="remove(t)">删除</n-button>
+            <n-button v-if="!t.builtIn" size="small" type="error" quaternary @click="remove(t)">{{ t.overridesBuiltIn ? '恢复内置版' : '删除' }}</n-button>
           </div>
         </n-card>
       </n-gi>
@@ -32,7 +33,7 @@
           <n-upload-dragger class="h-full min-h-280 flex-col f-c-c">
             <i class="i-fe:upload-cloud text-36 opacity-40" />
             <div class="mt-8">上传主题包 (.zip)</div>
-            <div class="mt-4 text-12 opacity-50">包内须含 theme.json;同 id 会覆盖旧版本</div>
+            <div class="mt-4 text-12 opacity-50">包内须含 theme.json；同 ID 直接升级，无需先删除或重新启用</div>
             <n-spin v-if="uploading" size="small" class="mt-8" />
           </n-upload-dragger>
         </n-upload>
@@ -75,9 +76,9 @@ async function activate(t) {
   load()
 }
 function remove(t) {
-  $dialog.confirm({ title: '删除主题', type: 'warning', content: `确定删除主题「${t.name}」?正在使用时会回退到默认主题。`, async confirm() {
+  $dialog.confirm({ title: t.overridesBuiltIn ? '恢复内置版' : '删除主题', type: 'warning', content: t.overridesBuiltIn ? `移除「${t.name}」的上传版本并恢复内置版？当前主题选择和参数不变。` : `确定删除主题「${t.name}」？正在使用时会回退到默认主题。`, async confirm() {
     await request.delete(`/settings/themes/${t.id}`)
-    $message.success('已删除')
+    $message.success(t.overridesBuiltIn ? '已恢复内置版' : '已删除')
     load()
   } })
 }
@@ -87,7 +88,7 @@ async function upload({ file, onFinish, onError }) {
     const fd = new FormData()
     fd.append('file', file.file)
     const { data } = await request.post('/settings/themes', fd, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000 })
-    $message.success(`主题「${data.name}」v${data.version} 已安装`)
+    $message.success(`主题「${data.name}」v${data.version} 已安装${data.active ? '，当前使用中' : ''}`)
     onFinish()
     load()
   }

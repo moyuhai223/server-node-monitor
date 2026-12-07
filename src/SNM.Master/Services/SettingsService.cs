@@ -162,6 +162,7 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
     private readonly ConcurrentDictionary<string, JsonElement> _cache = new(StringComparer.Ordinal);
     private volatile SettingsSnapshot _snapshot = new();
 
+    private readonly SemaphoreSlim _writeGate = new(1, 1);
     public SettingsSnapshot Snapshot => _snapshot;
 
     /// <summary>Raised after a successful UpdateAsync/SetInternalAsync with the changed keys.</summary>
@@ -244,6 +245,25 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
     public async Task SetInternalAsync(IReadOnlyDictionary<string, JsonElement> values, CancellationToken ct = default)
     {
         if (values.Count == 0) return;
+        await _writeGate.WaitAsync(ct);
+        try { await WriteCoreAsync(values, ct); }
+        finally { _writeGate.Release(); }
+    }
+
+    // Do not overwrite a theme explicitly selected by an admin while a package was being unpacked.
+    public async Task SwitchThemeIfCurrentAsync(string expected, string next, CancellationToken ct)
+    {
+        await _writeGate.WaitAsync(ct);
+        try
+        {
+            if (Snapshot.Theme == expected)
+                await WriteCoreAsync(new Dictionary<string, JsonElement> { ["site.theme"] = J(next) }, ct);
+        }
+        finally { _writeGate.Release(); }
+    }
+
+    private async Task WriteCoreAsync(IReadOnlyDictionary<string, JsonElement> values, CancellationToken ct)
+    {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var now = DateTime.UtcNow;
         var keys = values.Keys.ToArray();
@@ -253,9 +273,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
             var json = value.GetRawText();
             if (rows.TryGetValue(key, out var row)) { row.Value = json; row.UpdatedAt = now; }
             else db.Settings.Add(new Setting { Key = key, Value = json, UpdatedAt = now });
-            _cache[key] = value.Clone();
         }
         await db.SaveChangesAsync(ct);
+        foreach (var (key, value) in values) _cache[key] = value.Clone();
         Rebuild();
         try { Changed?.Invoke(keys); }
         catch (Exception ex) { logger.LogWarning(ex, "Settings change handler failed"); }

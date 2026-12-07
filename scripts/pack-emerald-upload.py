@@ -1,4 +1,4 @@
-"""Package the built Emerald theme for SNM installations where `emerald` is already built in."""
+"""Package a same-ID Emerald upgrade without rewriting the manifest or entry."""
 import argparse
 import json
 from pathlib import Path
@@ -18,8 +18,7 @@ def main():
     html = (source / 'index.html').read_text(encoding='utf-8')
     if html.count('data-snm-theme="emerald"') != 1:
         parser.error('rebuild Emerald before packaging')
-    manifest.update(id='emerald-snm', name='Emerald 绿宝石 · 独立版')
-    out = (args.output or root / 'artifacts' / f'snm-theme-emerald-snm-{manifest["version"]}.zip').resolve()
+    out = (args.output or root / 'artifacts' / f'snm-theme-emerald-{manifest["version"]}.zip').resolve()
     if out.is_relative_to(source):
         parser.error('output must be outside the built theme directory')
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -28,12 +27,7 @@ def main():
             if not item.is_file():
                 continue
             name = item.relative_to(source).as_posix()
-            if name == 'theme.json':
-                archive.writestr(name, json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
-            elif name == 'index.html':
-                archive.writestr(name, html.replace('data-snm-theme="emerald"', 'data-snm-theme="emerald-snm"'))
-            else:
-                archive.write(item, name)
+            archive.write(item, name)
     print(out)
 
 

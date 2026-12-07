@@ -8,7 +8,7 @@
 
 - 在仓库根目录运行 `bash scripts/build-web.sh`，统一构建管理端、SDK 和 Emerald。需要 Node.js 22 与 package.json 指定的 pnpm；安装使用冻结锁文件并禁用依赖安装脚本。
 - 单独构建：进入 `web/emerald-snm`，运行 `pnpm install --frozen-lockfile --ignore-scripts`，再运行 `pnpm run build`。
-- 输出位于 `web/themes/emerald/`。运行 `bash scripts/pack-theme.sh web/themes/emerald` 生成内置 ID 为 `emerald` 的 ZIP。若现有 Master 已内置 Emerald，请运行 `python scripts/pack-emerald-upload.py` 生成 `emerald-snm` 独立上传包，在后台上传后预览、选择；不会覆盖原主题。
+- 输出位于 `web/themes/emerald/`。运行 `bash scripts/pack-theme.sh web/themes/emerald` 生成内置 ID 为 `emerald` 的 ZIP。Master v1.2.17 起直接上传同 ID 的 `snm-theme-emerald-<版本>.zip` 覆盖升级。已启用 `emerald-snm` 时会自动切回 `emerald`，保留原文件和参数。
 - 在“系统设置 → 大屏主题”预览或选择 Emerald；也可直接访问 `/themes/emerald/`。详情使用 hash 路由，预览入口和根入口均支持刷新。
 
 SNM 适配版 **1.0.11**：使用 Master v1.2.14 或更高版本的公开 SDK。在「系统设置 → 站点 → 大屏显示规格」开启后，卡片和列表在国旗旁显示系统图标，悬停或聚焦可见系统与版本，节点详情亦可查看。未上报、旧 SDK 或关闭规格时不显示。

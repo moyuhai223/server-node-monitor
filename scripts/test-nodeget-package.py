@@ -1,4 +1,4 @@
-"""Check that the NodeGet upload ZIP matches the built-in source except for its install identity."""
+"""Check that the NodeGet upload ZIP matches the built-in source with its canonical upgrade identity."""
 import json
 import sys
 from html.parser import HTMLParser
@@ -18,8 +18,8 @@ def verify(package):
     with ZipFile(package) as archive:
         assert archive.testzip() is None
         manifest = json.loads(archive.read('theme.json'))
-        assert src['id'] == 'nodeget' and manifest['id'] == 'nodeget-snm'
-        assert manifest == dict(src, id='nodeget-snm', name=src['name'] + ' · 独立版')
+        assert src['id'] == manifest['id'] == 'nodeget'
+        assert manifest == src
         entry = src['entry']
         for html, expected in [(archive.read(entry).decode(), manifest['id']),
                                ((root / entry).read_text(encoding='utf-8'), src['id'])]:
@@ -28,7 +28,7 @@ def verify(package):
             assert parser.theme == expected
         for name in ('theme.js', 'style.css', 'os-icons.svg', 'logo.svg', src['preview']):
             assert archive.read(name) == (root / name).read_bytes(), name
-    print(f'OK: {package} – built-in and standalone identities, versions and render assets')
+    print(f'OK: {package} – canonical upgrade identity, versions and render assets')
 
 
 if __name__ == '__main__':
