@@ -36,8 +36,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           python3 scripts/pack-emerald-upload.py
-          bash scripts/pack-theme.sh web/themes/nodeget
-          mv snm-theme-nodeget-*.zip artifacts/
+          bash scripts/pack-theme.sh --standalone web/themes/nodeget
+          python3 scripts/test-nodeget-package.py snm-theme-nodeget-snm-*.zip
+          mv snm-theme-nodeget-snm-*.zip artifacts/
           cd artifacts
           for zip in snm-theme-{emerald-snm,nodeget}-*.zip; do sha256sum "$zip" > "$zip.sha256"; done
       - uses: actions/upload-artifact@v4

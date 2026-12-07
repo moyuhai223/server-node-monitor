@@ -1,7 +1,7 @@
 // nodeget theme - layout and interaction modelled on NodeGet-StatusShow; data via the SNM theme SDK.
 import { createClient, fmt } from '/vendor/snm-client.js';
 
-const client = createClient({ theme: 'nodeget' });
+const client = createClient({ theme: document.documentElement.dataset.snmTheme || 'nodeget' });
 const $ = (id) => document.getElementById(id);
 const html = document.documentElement;
 
@@ -248,6 +248,8 @@ function openDetail(id) {
 }
 function hideDetail() {
   const id = detailId; detailId = null; $('detail').hidden = true; document.body.style.overflow = '';
+  // A closed dialog no longer receives node updates. Do not retain its last public specs or billable usage.
+  $('d-stats').replaceChildren(); $('d-traffic').replaceChildren(); $('d-traffic').hidden = true;
   for (const el of document.querySelectorAll('body > header, body > main, body > footer')) el.inert = false;
   document.querySelector(view === 'cards' ? `#cards [data-id="${id}"]` : `#rows [data-id="${id}"] button`)?.focus({preventScroll:true});
 }
@@ -291,7 +293,7 @@ function renderDetail() {
     const p = Math.min(100, l.trafficPct || 0);
     tr.hidden = false;
     tr.innerHTML = `<div class="traffic-row"><span>本月流量</span><span class="mono">${fmt.bytes(l.tUsed)} / ${fmt.bytes(n.tLimit)} · ${p.toFixed(1)}%</span></div><div class="bar" style="height:8px"><i class="${loadCls(p)}" style="width:${p}%"></i></div>`;
-  } else tr.hidden = true;
+  } else { tr.replaceChildren(); tr.hidden = true; }
   redrawCharts();
 }
 
