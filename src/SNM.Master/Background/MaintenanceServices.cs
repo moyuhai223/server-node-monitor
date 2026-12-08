@@ -118,6 +118,7 @@ public sealed class RetentionService(IDbContextFactory<SnmDbContext> dbFactory, 
         deleted += await DeleteBatchedAsync(db, "Metrics1h", "Ts", unix - Metrics1hDays * 86400L, ct);
         deleted += await DeleteBatchedAsync(db, "Metrics1d", "Ts", unix - Metrics1dDays * 86400L, ct);
         deleted += await db.AlertEvents.Where(x => x.Status == 2 && x.StartedAt < now.AddDays(-s.RetentionAlertEventDays)).ExecuteDeleteAsync(ct);
+        deleted += await db.NotificationOutbox.Where(x => x.Status != 0 && x.CreatedAt < now.AddDays(-s.RetentionDeliveryDays)).ExecuteDeleteAsync(ct);
         deleted += await db.NotificationDeliveries.Where(x => x.CreatedAt < now.AddDays(-s.RetentionDeliveryDays)).ExecuteDeleteAsync(ct);
         var dailyCutoff = DateOnly.FromDateTime(now).AddDays(-s.RetentionTrafficDailyDays);
         deleted += await db.TrafficDaily.Where(x => x.Date < dailyCutoff).ExecuteDeleteAsync(ct);

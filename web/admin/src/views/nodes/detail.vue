@@ -3,6 +3,7 @@
     <template #action>
       <n-space v-if="node">
         <n-button @click="formModal.open(node)">编辑</n-button>
+        <MaintenanceControl :node="node" @saved="load" />
         <n-button type="primary" @click="installModal.open(node.id)">安装脚本</n-button>
       </n-space>
     </template>
@@ -118,6 +119,7 @@ import { useAppStore, useLiveStore } from '@/store'
 import { VChart } from '@/utils/echarts'
 import { countryName, flagEmoji, formatBps, formatBytes, formatDateTime, formatDuration, formatMb, percentColor } from '@/utils/format'
 import OsBadge from '@/components/snm/OsBadge.vue'
+import MaintenanceControl from '@/components/snm/MaintenanceControl.vue'
 import api from './api'
 
 const route = useRoute()

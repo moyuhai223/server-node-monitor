@@ -19,6 +19,7 @@ public sealed class AlertEngine : SnmBackgroundService
 
     private sealed class State
     {
+        public DateTime? ObservedMaintenanceStart;
         public int Phase;               // 0 Normal / 1 Pending / 2 Firing
         public int Consecutive;
         public int ResolveCount;
@@ -140,6 +141,13 @@ public sealed class AlertEngine : SnmBackgroundService
     private async Task EvaluateAsync(NodeRuntime node, int rule, string subject, bool cond, double value, double threshold, RuleSpec spec, DateTime now, string? extra, CancellationToken ct)
     {
         var st = GetState(node.Id, rule, subject);
+        if (st.ObservedMaintenanceStart != node.Meta.MaintenanceStartedAtUtc)
+        {
+            st.ObservedMaintenanceStart = node.Meta.MaintenanceStartedAtUtc;
+            if (st.Phase == 1) { st.Phase = 0; st.Consecutive = 0; }
+            st.ResolveCount = 0; st.Dirty = true;
+        }
+        if (node.Meta.IsInMaintenance(now)) return;
         st.LastValue = value;
         switch (st.Phase)
         {
@@ -168,10 +176,9 @@ public sealed class AlertEngine : SnmBackgroundService
 
     private async Task TryFireAsync(NodeRuntime node, int rule, string subject, State st, RuleSpec spec, double value, double threshold, DateTime now, string? extra, CancellationToken ct)
     {
-        if (st.Consecutive < spec.Consecutive) return;
+        if (st.Consecutive < spec.Consecutive || node.Meta.IsInMaintenance(now)) return;
         var s = _settings.Snapshot;
         var meta = node.Meta;
-        st.Phase = 2; st.FiringSince = now; st.ResolveCount = 0;
         var (title, message) = AlertTexts.Firing(rule, meta, value, threshold, subject, s.TimeZone, now, extra);
         var canNotify = s.AlertEnabled && meta.AlertsEnabled && (st.CooldownUntil is null || now >= st.CooldownUntil);
         var ev = new AlertEvent
@@ -181,16 +188,20 @@ public sealed class AlertEngine : SnmBackgroundService
         };
         await using (var db = await _dbFactory.CreateDbContextAsync(ct))
         {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             db.AlertEvents.Add(ev);
             await db.SaveChangesAsync(ct);
+            if (canNotify) await _dispatcher.StageAsync(db, new NotificationJob(ev, DeliveryKind.Firing, meta), ct);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
+        st.Phase = 2; st.FiringSince = now; st.ResolveCount = 0;
         st.OpenEventId = ev.Id;
         st.Dirty = true;
         if (canNotify)
         {
             st.LastNotifiedAt = now;
             st.CooldownUntil = now.AddMinutes(Math.Clamp(s.CooldownMin, 1, 1440));
-            _dispatcher.Enqueue(new NotificationJob(ev, DeliveryKind.Firing, meta));
         }
         Logger.LogWarning("ALERT {Title}: {Message} (notify={Notify})", title, message, canNotify);
         await BroadcastAsync(ev, ct);
@@ -198,32 +209,33 @@ public sealed class AlertEngine : SnmBackgroundService
 
     private async Task ResolveAsync(NodeRuntime node, int rule, State st, DateTime now, bool silent, string? extra, CancellationToken ct)
     {
+        // Direct expiry/traffic configuration paths can reach resolution outside EvaluateAsync.
+        if (node.Meta.IsInMaintenance(now) && !silent) return;
         var meta = node.Meta;
         AlertEvent? ev = null;
+        var firingSince = st.FiringSince ?? now;
+        var (title, message) = AlertTexts.Recovery(rule, meta, firingSince, now, extra);
         if (st.OpenEventId is { } id)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
             ev = await db.AlertEvents.FirstOrDefaultAsync(x => x.Id == id, ct);
             if (ev is not null && ev.Status != AlertEventStatus.Resolved)
             {
-                ev.Status = AlertEventStatus.Resolved;
-                ev.ResolvedAt = now;
+                ev.Status = AlertEventStatus.Resolved; ev.ResolvedAt = now;
+                if (ev.Notified && !silent)
+                {
+                    var recovery = new AlertEvent { Id = ev.Id, NodeId = ev.NodeId, NodeName = ev.NodeName, Rule = rule,
+                        Subject = ev.Subject, Status = AlertEventStatus.Resolved, Severity = ev.Severity, Title = title, Message = message,
+                        Value = ev.Value, Threshold = ev.Threshold, DedupKey = ev.DedupKey, StartedAt = ev.StartedAt, ResolvedAt = now, Notified = true };
+                    await _dispatcher.StageAsync(db, new NotificationJob(recovery, DeliveryKind.Recovery, meta), ct);
+                }
                 await db.SaveChangesAsync(ct);
             }
+            await tx.CommitAsync(ct);
         }
-        var firingSince = st.FiringSince ?? now;
         st.Phase = 0; st.Consecutive = 0; st.ResolveCount = 0; st.OpenEventId = null; st.FiringSince = null; st.Dirty = true;
         if (ev is null) return;
-        var (title, message) = AlertTexts.Recovery(rule, meta, firingSince, now, extra);
-        if (ev.Notified && !silent)
-        {
-            var recovery = new AlertEvent
-            {
-                Id = ev.Id, NodeId = ev.NodeId, NodeName = ev.NodeName, Rule = rule, Subject = ev.Subject, Status = AlertEventStatus.Resolved, Severity = ev.Severity,
-                Title = title, Message = message, Value = ev.Value, Threshold = ev.Threshold, DedupKey = ev.DedupKey, StartedAt = ev.StartedAt, ResolvedAt = now, Notified = true,
-            };
-            _dispatcher.Enqueue(new NotificationJob(recovery, DeliveryKind.Recovery, meta));
-        }
         Logger.LogInformation("RESOLVED {Title}: {Message}", title, message);
         await BroadcastAsync(ev, ct);
     }
@@ -231,6 +243,7 @@ public sealed class AlertEngine : SnmBackgroundService
     private async Task MaybeRepeatAsync(NodeRuntime node, int rule, string subject, State st, double value, double threshold, DateTime now, string? extra, CancellationToken ct)
     {
         var s = _settings.Snapshot;
+        if (node.Meta.IsInMaintenance(now)) return;
         if (s.RepeatMin <= 0 || st.LastNotifiedAt is not { } last || (now - last).TotalMinutes < s.RepeatMin || st.OpenEventId is not { } id) return;
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var ev = await db.AlertEvents.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
@@ -241,8 +254,9 @@ public sealed class AlertEngine : SnmBackgroundService
             Id = ev.Id, NodeId = ev.NodeId, NodeName = ev.NodeName, Rule = rule, Subject = subject, Status = AlertEventStatus.Firing, Severity = ev.Severity,
             Title = title + "(仍在持续)", Message = message, Value = value, Threshold = threshold, DedupKey = ev.DedupKey, StartedAt = ev.StartedAt, Notified = true,
         };
+        await _dispatcher.StageAsync(db, new NotificationJob(repeat, DeliveryKind.Firing, node.Meta), ct);
+        await db.SaveChangesAsync(ct);
         st.LastNotifiedAt = now; st.Dirty = true;
-        _dispatcher.Enqueue(new NotificationJob(repeat, DeliveryKind.Firing, node.Meta));
     }
 
     /// <summary>Billing period rolled over: close traffic alerts silently.</summary>

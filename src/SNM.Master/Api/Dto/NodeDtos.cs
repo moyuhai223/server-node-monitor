@@ -32,6 +32,7 @@ public sealed class NodeDetailDto
     public NodeLiveDto? Live { get; set; }
     public NodeTrafficDto Traffic { get; set; } = new();
     public NodeFinanceDto Finance { get; set; } = new();
+    public NodeMaintenanceDto Maintenance { get; set; } = new();
     public NodeAlertsDto Alerts { get; set; } = new();
     public string? Notes { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -201,3 +202,11 @@ public sealed class TrafficResponseDto
 }
 
 public sealed record NodeListQuery(string? Keyword, int? Status, bool? Enabled, int PageNo, int PageSize, string? SortBy, string? SortDir);
+
+public sealed class NodeMaintenanceDto
+{
+    public bool Active { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public DateTime? Until { get; set; }
+    public string? Reason { get; set; }
+}

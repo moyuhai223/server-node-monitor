@@ -192,9 +192,28 @@ function afterRowsChanged(focusedId, previousTip) {
   tipId = previousTip; if (tipId) positionOsTip(); else hideOsTip();
 }
 let lastVisibleIds = [];
+const rowCache = new Map();
+let cachedView = view, deferredLive = false;
+const setText = (el, text) => { if (el && el.textContent !== String(text)) el.textContent = text; };
+function setTail(el, text) {
+  if (!el) return;
+  const tail = el.lastChild;
+  if (tail?.nodeType === Node.TEXT_NODE) { if (tail.nodeValue !== text) tail.nodeValue = text; }
+  else el.append(document.createTextNode(text));
+}
+function cacheRow(el, signature) {
+  const card = view === 'cards';
+  const metrics = [...el.querySelectorAll(card ? '.metric' : '.cellbar')].map(m => ({
+    value: m.querySelector(card ? '.row span:last-child' : ':scope > span'), bar: m.querySelector('.bar i'), sub: m.querySelector('.sub'), root: m,
+  }));
+  const lines = card ? el.querySelectorAll('.node-foot .l') : null;
+  return { el, signature, metrics, dot: el.querySelector('.dot'), status: el.querySelector('.status-word'), age: el.querySelector('[data-age]'),
+    rx: card ? lines[0].children[0] : el.children[7], tx: card ? lines[0].children[1] : el.children[8],
+    traffic: card ? el.querySelector('.monthly') : el.children[9], up: card ? lines[1].children[0] : null };
+}
 function showCounts(state) {
-  $('online-count').textContent = state.nodes.filter(n => n.live.online).length;
-  $('total-count').textContent = `/ ${state.nodes.length}`;
+  setText($('online-count'), state.nodes.filter(n => n.live.online).length);
+  setText($('total-count'), `/ ${state.nodes.length}`);
 }
 function renderList() {
   const focusedId = rowId(document.activeElement), previousTip = tipId;
@@ -202,29 +221,60 @@ function renderList() {
   const { arr, regs } = visible(state);
   renderRegions(regs, state.nodes.length);
   showCounts(state);
-  const now = Date.now();
+  const now = Date.now(), root = listRoot();
   const st = $('state');
   if (!state.nodes.length) { st.hidden = false; st.textContent = state.connection === 'connected' ? '暂无节点' : '连接后端中…'; }
   else if (!arr.length) { st.hidden = false; st.textContent = '没有匹配的节点'; }
   else st.hidden = true;
-  lastVisibleIds = arr.map((n) => n.id);
-  // Drop the inactive view too, so a privacy change cannot leave old labels in the hidden DOM.
+  lastVisibleIds = arr.map(n => n.id);
   const inactive = $(view === 'cards' ? 'rows' : 'cards');
   if (inactive.firstChild) inactive.replaceChildren();
-  if (view === 'cards') $('cards').innerHTML = arr.map((n) => cardHtml(n, state.site, now)).join('');
-  else $('rows').innerHTML = arr.map((n) => rowHtml(n, state.site, now)).join('');
+  if (cachedView !== view) { rowCache.clear(); root.replaceChildren(); cachedView = view; }
+  const keep = new Set(lastVisibleIds);
+  for (const [id, row] of rowCache) if (!keep.has(id)) { row.el.remove(); rowCache.delete(id); }
+  let cursor = root.firstChild;
+  for (const n of arr) {
+    // Metadata/visibility changes rebuild only that row; live updates never replace its DOM.
+    const signature = JSON.stringify([n.name,n.cc,n.os,n.osIcon,n.cores,n.memMb,n.diskMb,n.tLimit,state.site.showSpecs,state.site.showTraffic]);
+    let row = rowCache.get(n.id);
+    if (!row || row.signature !== signature) {
+      const template = document.createElement('template');
+      template.innerHTML = view === 'cards' ? cardHtml(n,state.site,now) : rowHtml(n,state.site,now);
+      const el = template.content.firstElementChild;
+      if (row) { if (row.el === cursor) cursor = el; row.el.replaceWith(el); }
+      row = cacheRow(el, signature); rowCache.set(n.id,row);
+    }
+    if (row.el !== cursor) root.insertBefore(row.el, cursor);
+    cursor = row.el.nextSibling;
+    patchNode(n.id, now);
+  }
   $('cards').hidden = view !== 'cards' || !arr.length; $('table').hidden = view !== 'table' || !arr.length;
   afterRowsChanged(focusedId, previousTip);
 }
-
-function patchNode(id) {
-  const n = client.state.byId.get(id);
-  if (!n || !lastVisibleIds.includes(id)) return;
-  const focusedId = rowId(document.activeElement), previousTip = tipId;
-  const now = Date.now();
-  if (view === 'cards') { const el = $('cards').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = cardHtml(n, client.state.site, now); }
-  else { const el = $('rows').querySelector(`[data-id="${id}"]`); if (el) el.outerHTML = rowHtml(n, client.state.site, now); }
-  if (Number(focusedId) === id || Number(previousTip) === id) afterRowsChanged(focusedId, previousTip);
+function patchNode(id, now = Date.now()) {
+  const n = client.state.byId.get(id), row = rowCache.get(id);
+  if (!n || !row) return;
+  const l = n.live, site = client.state.site;
+  row.el.classList.toggle('off', !l.online);
+  row.dot.className = `dot ${dotCls(l)}`;
+  setText(row.status, l.online ? '在线' : l.offline ? '离线' : '待上报');
+  const percentages = [l.cpuPct,l.memPct,l.diskPct];
+  const hints = ['', site.showSpecs ? memText(n,l) : '', site.showSpecs ? diskText(n,l) : ''];
+  row.metrics.forEach((m,i) => {
+    const p = percentages[i], width = `${Math.min(100, Math.max(0,p || 0))}%`, cls = loadCls(p);
+    setText(m.value,pctText(p));
+    if (m.bar.style.width !== width) m.bar.style.width = width;
+    if (m.bar.className !== cls) m.bar.className = cls;
+    if (view === 'cards') { if (m.sub) { setText(m.sub,hints[i]); m.sub.title = hints[i]; } }
+    else m.root.title = hints[i];
+  });
+  if (view === 'cards') {
+    setTail(row.rx,fmt.bps(l.rx)); setTail(row.tx,fmt.bps(l.tx)); setTail(row.up,l.up ? fmt.duration(l.up) : '—');
+    setText(row.traffic,`本月 ${trafficText(n,l,site)}${l.trafficPct != null ? ` (${l.trafficPct.toFixed(0)}%)` : ''}`);
+  } else {
+    setText(row.rx,fmt.bps(l.rx)); setText(row.tx,fmt.bps(l.tx)); setText(row.traffic,trafficText(n,l,site) || '—');
+  }
+  setText(row.age,l.ts ? fmt.ago(l.ts,now) : view === 'cards' ? (l.unknown ? '等待上报' : '') : '—');
 }
 
 // open detail from cards/rows
@@ -343,15 +393,20 @@ client.on('site', (site) => {
 client.on('snapshot', () => { renderList(); if (detailId !== null) renderDetail(); });
 client.on('nodes', () => { renderList(); if (detailId !== null) renderDetail(); });
 client.on('update', (state, ids) => {
+  if (document.hidden) { deferredLive = true; return; }
   showCounts(state);
   const next = visible(state).arr.map(n => n.id);
   if (next.length !== lastVisibleIds.length || next.some((id, i) => id !== lastVisibleIds[i])) renderList();
-  else ids.forEach(patchNode);
+  else { const now = Date.now(); ids.forEach(id => patchNode(id, now)); if (tipId) positionOsTip(); }
   if (detailId !== null && ids.includes(detailId)) renderDetail();
 });
 client.on('tick', (now, state) => {
-  document.querySelectorAll('[data-id] [data-age]').forEach((el) => { const n = state.byId.get(Number(el.closest('[data-id]').dataset.id)); if (n && n.live.ts) el.textContent = fmt.ago(n.live.ts, now); });
+  if (document.hidden) return;
+  for (const [id,row] of rowCache) { const n = state.byId.get(id); if (n?.live.ts) setText(row.age,fmt.ago(n.live.ts,now)); }
   if (detailId !== null) { const n = state.byId.get(detailId); if (n && n.live.ts) $('d-age').textContent = `更新于 ${fmt.ago(n.live.ts, now)}`; }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && deferredLive) { deferredLive = false; renderList(); if (detailId !== null) renderDetail(); }
 });
 client.on('connection', ({ status }) => {
   const el = $('conn');

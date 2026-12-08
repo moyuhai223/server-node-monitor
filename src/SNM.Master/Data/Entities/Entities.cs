@@ -59,6 +59,12 @@ public sealed class Node
     [MaxLength(512)] public string? RenewUrl { get; set; }
     [MaxLength(2000)] public string? Notes { get; set; }
 
+    // Administrative only; never included in public/agent DTOs.
+    public DateTime? MaintenanceStartedAtUtc { get; set; }
+    public DateTime? MaintenanceUntilUtc { get; set; }
+    [MaxLength(200)] public string? MaintenanceReason { get; set; }
+    public bool IsInMaintenance(DateTime utcNow) => MaintenanceUntilUtc is { } until && until > utcNow;
+
     // Alert overrides (null => global)
     public bool AlertsEnabled { get; set; } = true;
     public int? CpuAlertPct { get; set; }

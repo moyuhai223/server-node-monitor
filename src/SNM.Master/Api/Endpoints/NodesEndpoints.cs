@@ -47,6 +47,13 @@ public static class NodesEndpoints
             return Results.Ok(ApiResponse.Ok(dto));
         });
 
+        g.MapPost("/{id:int}/maintenance", async (int id, JsonElement body, HttpContext ctx, NodeService nodes, ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var dto = await nodes.SetMaintenanceAsync(id, body, ct);
+            Audit(lf, ctx, $"maintenance of node {id}: until={dto.Maintenance.Until:O}");
+            return Results.Ok(ApiResponse.Ok(dto));
+        });
+
         g.MapDelete("/{id:int}", async (int id, HttpContext ctx, NodeService nodes, ILoggerFactory lf, CancellationToken ct) =>
         {
             await nodes.DeleteAsync(id, ct);

@@ -18,6 +18,7 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
     public DbSet<AlertEvent> AlertEvents => Set<AlertEvent>();
     public DbSet<NotificationChannel> NotificationChannels => Set<NotificationChannel>();
     public DbSet<NotificationDelivery> NotificationDeliveries => Set<NotificationDelivery>();
+    public DbSet<NotificationOutbox> NotificationOutbox => Set<NotificationOutbox>();
     public DbSet<Setting> Settings => Set<Setting>();
     public DbSet<AdminUser> AdminUsers => Set<AdminUser>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
@@ -96,6 +97,16 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
             e.HasIndex(x => x.CreatedAt);
             e.HasOne<AlertEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne<NotificationChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.SetNull);
+        });
+
+        b.Entity<NotificationOutbox>(e =>
+        {
+            e.ToTable("NotificationOutbox");
+            e.HasIndex(x => x.DeliveryId).IsUnique();
+            e.HasIndex(x => new { x.Status, x.NextAttemptAt, x.ChannelId });
+            e.HasIndex(x => new { x.ChannelId, x.EventId, x.Status, x.Id });
+            e.HasOne<AlertEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
+            e.HasOne<NotificationChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<Setting>(e =>

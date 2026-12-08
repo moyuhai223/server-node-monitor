@@ -10,7 +10,7 @@ const mount = `/themes/${id}/`;
 const origin = 'http://nodeget.test';
 const sdk = path.resolve(__dirname, '../web/sdk/snm-client.js');
 // Only substitute the transport: use the real SDK, theme markup, CSS, JS and SVG files.
-const transport = `const h={}; window.deliver=s=>h.snapshot(s);
+const transport = `const h={}; window.deliver=s=>h.snapshot(s); window.deliverBatch=s=>h.batch(s);
   class Builder { withUrl(){return this} withHubProtocol(){return this} withAutomaticReconnect(){return this}
     configureLogging(){return this} build(){return {on:(k,f)=>h[k]=f,onclose(){},onreconnecting(){},onreconnected(){},async start(){}}} }
   window.signalR={HubConnectionBuilder:Builder,HttpTransportType:{WebSockets:1,LongPolling:4},LogLevel:{Warning:3},protocols:{msgpack:{MessagePackHubProtocol:class{}}}};`;
@@ -48,6 +48,10 @@ async function check(browser, entry) {
     await page.locator('[data-view="table"][type="button"]').click();
     await page.locator('.row-link').focus();
     await tooltip.waitFor();
+    const focusedBefore = await page.locator('.row-link').elementHandle();
+    await page.evaluate(() => window.deliverBatch({ts:Date.now(),items:[{id:1,status:1,cpu:650,mem:300,disk:100,ts:Date.now()}]}));
+    assert.ok(await focusedBefore.evaluate(el => el === document.activeElement && el.isConnected));
+    assert.equal(await tooltip.textContent(), '操作系统：Debian 12');
     await page.locator('.row-link').click();
     const stats = page.locator('#d-stats');
     assert.match(await stats.innerText(), /Debian 12/);
@@ -68,7 +72,7 @@ async function check(browser, entry) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ executablePath: process.env.SNM_CHROMIUM || undefined });
   try { for (const entry of [mount, '/']) await check(browser, entry); }
   finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

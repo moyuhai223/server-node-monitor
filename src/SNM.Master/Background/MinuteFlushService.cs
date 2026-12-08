@@ -63,6 +63,30 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
 
             foreach (var row in rows) await UpsertMetricAsync(db, row, ct);
 
+            // Read only current/pending dates, in bounded ID batches. Keep a key set so a rollover
+            // arriving during the write can use the original lookup path rather than assume absence.
+            var dailyKeys = new HashSet<(int, DateOnly)>();
+            var monthlyKeys = new HashSet<(int, DateOnly)>();
+            foreach (var node in work)
+                lock (node.Sync)
+                {
+                    dailyKeys.Add((node.Id, node.Traffic.Day));
+                    foreach (var d in node.Traffic.PendingDays) dailyKeys.Add((node.Id, d.Item1));
+                    monthlyKeys.Add((node.Id, node.Traffic.PeriodStart));
+                    foreach (var p in node.Traffic.PendingClosed) monthlyKeys.Add((node.Id, p.PeriodStart));
+                }
+            var days = dailyKeys.Select(x => x.Item2).Distinct().ToArray();
+            var periods = monthlyKeys.Select(x => x.Item2).Distinct().ToArray();
+            var states = new Dictionary<int, TrafficState>();
+            var dailyRows = new Dictionary<(int, DateOnly), TrafficDaily>();
+            var monthlyRows = new Dictionary<(int, DateOnly), TrafficMonthly>();
+            foreach (var ids in work.Select(x => x.Id).Chunk(500))
+            {
+                foreach (var row in await db.TrafficStates.Where(x => ids.Contains(x.NodeId)).ToListAsync(ct)) states[row.NodeId] = row;
+                foreach (var row in await db.TrafficDaily.Where(x => ids.Contains(x.NodeId) && days.Contains(x.Date)).ToListAsync(ct)) dailyRows[(row.NodeId, row.Date)] = row;
+                foreach (var row in await db.TrafficMonthly.Where(x => ids.Contains(x.NodeId) && periods.Contains(x.PeriodStart)).ToListAsync(ct)) monthlyRows[(row.NodeId, row.PeriodStart)] = row;
+            }
+
             foreach (var node in work)
             {
                 TrafficRuntime t;
@@ -88,18 +112,18 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
                 var meta = node.Meta;
                 if (trafficDirty)
                 {
-                    var state = await db.TrafficStates.FirstOrDefaultAsync(x => x.NodeId == node.Id, ct);
+                    var state = states.GetValueOrDefault(node.Id);
                     if (state is null) { state = new TrafficState { NodeId = node.Id }; db.TrafficStates.Add(state); }
                     state.PrevRx = prevRx; state.PrevTx = prevTx; state.PrevAtUtc = prevAt == DateTime.MinValue ? null : prevAt;
                     state.BootTimeAtPrevUtc = bootPrev; state.PrevConnectionId = prevConn; state.UpdatedAt = now;
 
-                    foreach (var (date, rx, txb) in pastDays) await UpsertDailyAsync(db, node.Id, date, rx, txb, now, ct);
-                    if (day != default) await UpsertDailyAsync(db, node.Id, day, dayRx, dayTx, now, ct);
+                    foreach (var (date, rx, txb) in pastDays) await UpsertDailyAsync(db, node.Id, date, rx, txb, now, dailyRows, dailyKeys, ct);
+                    if (day != default) await UpsertDailyAsync(db, node.Id, day, dayRx, dayTx, now, dailyRows, dailyKeys, ct);
 
                     foreach (var c in closed)
-                        await UpsertMonthlyAsync(db, node.Id, c.PeriodStart, c.PeriodEnd, c.Rx, c.Tx, meta, closedFlag: true, now, ct);
+                        await UpsertMonthlyAsync(db, node.Id, c.PeriodStart, c.PeriodEnd, c.Rx, c.Tx, meta, closedFlag: true, now, monthlyRows, monthlyKeys, ct);
                     if (pStart != default)
-                        await UpsertMonthlyAsync(db, node.Id, pStart, pEnd, perRx, perTx, meta, closedFlag: false, now, ct);
+                        await UpsertMonthlyAsync(db, node.Id, pStart, pEnd, perRx, perTx, meta, closedFlag: false, now, monthlyRows, monthlyKeys, ct);
                 }
 
                 if (stateDirty)
@@ -163,21 +187,27 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
           Load1Max = MAX(Load1Max, excluded.Load1Max);
         """, ct);
 
-    private static async Task UpsertDailyAsync(SnmDbContext db, int nodeId, DateOnly date, long rx, long tx, DateTime now, CancellationToken ct)
+    private static async Task UpsertDailyAsync(SnmDbContext db, int nodeId, DateOnly date, long rx, long tx, DateTime now, Dictionary<(int, DateOnly), TrafficDaily> loaded, HashSet<(int, DateOnly)> prefetched, CancellationToken ct)
     {
-        var row = await db.TrafficDaily.FirstOrDefaultAsync(x => x.NodeId == nodeId && x.Date == date, ct);
-        if (row is null) db.TrafficDaily.Add(new TrafficDaily { NodeId = nodeId, Date = date, RxBytes = rx, TxBytes = tx, UpdatedAt = now });
-        else { row.RxBytes = rx; row.TxBytes = tx; row.UpdatedAt = now; }
+        var row = loaded.GetValueOrDefault((nodeId, date));
+        if (row is null && !prefetched.Contains((nodeId, date)))
+            row = await db.TrafficDaily.FirstOrDefaultAsync(x => x.NodeId == nodeId && x.Date == date, ct);
+        if (row is null) { row = new TrafficDaily { NodeId = nodeId, Date = date }; db.TrafficDaily.Add(row); }
+        loaded[(nodeId, date)] = row;
+        row.RxBytes = rx; row.TxBytes = tx; row.UpdatedAt = now;
     }
 
-    private static async Task UpsertMonthlyAsync(SnmDbContext db, int nodeId, DateOnly start, DateOnly end, long rx, long tx, Node meta, bool closedFlag, DateTime now, CancellationToken ct)
+    private static async Task UpsertMonthlyAsync(SnmDbContext db, int nodeId, DateOnly start, DateOnly end, long rx, long tx, Node meta, bool closedFlag, DateTime now, Dictionary<(int, DateOnly), TrafficMonthly> loaded, HashSet<(int, DateOnly)> prefetched, CancellationToken ct)
     {
-        var row = await db.TrafficMonthly.FirstOrDefaultAsync(x => x.NodeId == nodeId && x.PeriodStart == start, ct);
+        var row = loaded.GetValueOrDefault((nodeId, start));
+        if (row is null && !prefetched.Contains((nodeId, start)))
+            row = await db.TrafficMonthly.FirstOrDefaultAsync(x => x.NodeId == nodeId && x.PeriodStart == start, ct);
         if (row is null)
         {
             row = new TrafficMonthly { NodeId = nodeId, PeriodStart = start };
             db.TrafficMonthly.Add(row);
         }
+        loaded[(nodeId, start)] = row;
         row.PeriodEnd = end; row.RxBytes = rx; row.TxBytes = tx;
         row.BilledBytes = BillingPeriod.Billed(rx, tx, meta.TrafficCountMode);
         row.LimitBytes = meta.TrafficLimitBytes; row.CountMode = meta.TrafficCountMode; row.ResetDay = meta.TrafficResetDay;

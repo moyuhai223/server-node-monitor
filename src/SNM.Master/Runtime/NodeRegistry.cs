@@ -40,14 +40,23 @@ public sealed class NodeRegistry(IDbContextFactory<SnmDbContext> dbFactory, Sett
         var now = DateTime.UtcNow;
         var snap = settings.Snapshot;
 
+        var calendar = nodes.ToDictionary(n => n.Id, n =>
+        {
+            var today = BillingPeriod.LocalToday(now, BillingPeriod.ResolveTimeZone(n.TimeZoneId, snap.TimeZoneId));
+            return (Today: today, Start: BillingPeriod.PeriodStart(today, n.TrafficResetDay));
+        });
+        var days = calendar.Values.Select(x => x.Today).Distinct().ToArray();
+        var periods = calendar.Values.Select(x => x.Start).Distinct().ToArray();
+        var monthlyRows = await db.TrafficMonthly.AsNoTracking().Where(x => periods.Contains(x.PeriodStart))
+            .ToDictionaryAsync(x => (x.NodeId, x.PeriodStart), ct);
+        var dailyRows = await db.TrafficDaily.AsNoTracking().Where(x => days.Contains(x.Date))
+            .ToDictionaryAsync(x => (x.NodeId, x.Date), ct);
         foreach (var n in nodes)
         {
             var rt = new NodeRuntime(n);
-            var tz = BillingPeriod.ResolveTimeZone(n.TimeZoneId, snap.TimeZoneId);
-            var today = BillingPeriod.LocalToday(now, tz);
-            var periodStart = BillingPeriod.PeriodStart(today, n.TrafficResetDay);
-            var monthly = await db.TrafficMonthly.AsNoTracking().FirstOrDefaultAsync(x => x.NodeId == n.Id && x.PeriodStart == periodStart, ct);
-            var daily = await db.TrafficDaily.AsNoTracking().FirstOrDefaultAsync(x => x.NodeId == n.Id && x.Date == today, ct);
+            var (today, periodStart) = calendar[n.Id];
+            var monthly = monthlyRows.GetValueOrDefault((n.Id, periodStart));
+            var daily = dailyRows.GetValueOrDefault((n.Id, today));
             TrafficEngine.LoadFrom(rt.Traffic, states.GetValueOrDefault(n.Id), monthly, daily, today, n.TrafficResetDay);
             // A node that was Online when the master stopped is Unknown until it reports again.
             if (rt.Status == NodeStatus.Online) { rt.Status = NodeStatus.Unknown; rt.StateDirty = true; }

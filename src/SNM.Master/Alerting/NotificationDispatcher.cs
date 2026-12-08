@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using SNM.Contracts;
 using SNM.Master.Data;
@@ -56,60 +55,122 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web) { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    private readonly Channel<NotificationJob> _queue = Channel.CreateUnbounded<NotificationJob>(new UnboundedChannelOptions { SingleReader = true });
-
-    /// <summary>Retry back-off; shortened by tests.</summary>
+    // Only in-flight work is held in memory. One request per channel, at most eight globally.
+    private const int MaxConcurrentChannels = 8;
+    private readonly Dictionary<int, Task> _active = new();
     public TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(120)];
-
     private int _pending;
-
     public int Pending => Volatile.Read(ref _pending);
 
-    public void Enqueue(NotificationJob job)
+    /// <summary>Add delivery rows inside the caller's event transaction; caller saves and commits.</summary>
+    internal async Task StageAsync(SnmDbContext db, NotificationJob job, CancellationToken ct)
     {
-        if (_queue.Writer.TryWrite(job)) Interlocked.Increment(ref _pending);
+        var queuedAt = DateTime.UtcNow;
+        if (job.Event.NodeId is { } nodeId && await db.Nodes.AnyAsync(n => n.Id == nodeId && n.MaintenanceUntilUtc > queuedAt, ct)) return;
+        var channels = await db.NotificationChannels.AsNoTracking().Where(c => c.Enabled).ToListAsync(ct);
+        var n = job.Node;
+        var snapshot = n is null ? null : new Node { Id = n.Id, PublicName = n.PublicName, AdminRemark = n.AdminRemark,
+            CountryCodeAuto = n.CountryCodeAuto, CountryCodeOverride = n.CountryCodeOverride };
+        var payload = JsonSerializer.Serialize(job with { Node = snapshot }, JsonOpts);
+        var now = DateTime.UtcNow;
+        foreach (var channel in channels.Where(c => (c.RuleMask == 0 || (c.RuleMask & (1 << job.Event.Rule)) != 0) && job.Event.Severity >= c.MinSeverity))
+            db.NotificationOutbox.Add(new NotificationOutbox { EventId = job.Event.Id, ChannelId = channel.Id,
+                Kind = job.Kind, Payload = payload, CreatedAt = now, NextAttemptAt = now });
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await foreach (var job in _queue.Reader.ReadAllAsync(stoppingToken))
+        try
         {
-            Interlocked.Decrement(ref _pending);
-            try { await DeliverAsync(job, stoppingToken); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { logger.LogError(ex, "Delivery of event {EventId} failed unexpectedly", job.Event.Id); }
-        }
-    }
-
-    private async Task DeliverAsync(NotificationJob job, CancellationToken ct)
-    {
-        List<NotificationChannel> channels;
-        await using (var db = await dbFactory.CreateDbContextAsync(ct))
-        {
-            channels = await db.NotificationChannels.AsNoTracking().Where(c => c.Enabled).ToListAsync(ct);
-        }
-        var rule = job.Event.Rule;
-        var targets = channels.Where(c => (c.RuleMask == 0 || (c.RuleMask & (1 << rule)) != 0) && job.Event.Severity >= c.MinSeverity).ToList();
-        if (targets.Count == 0) return;
-
-        var tasks = targets.Select(c => DeliverToChannelAsync(c, job, ct));
-        await Task.WhenAll(tasks);
-    }
-
-    private async Task DeliverToChannelAsync(NotificationChannel channel, NotificationJob job, CancellationToken ct)
-    {
-        for (var attempt = 1; attempt <= RetryDelays.Length; attempt++)
-        {
-            var result = await SendAsync(channel, job.Event, job.Node, ct);
-            await RecordAsync(channel, job.Event.Id, job.Kind, attempt, result, ct);
-            if (result.Ok)
+            while (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogInformation("Alert {EventId} delivered via {Channel} ({Type}) in {Elapsed} ms", job.Event.Id, channel.Name, channel.Type, result.ElapsedMs);
+                try { await PumpAsync(DateTime.UtcNow, stoppingToken); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Outbox polling failed; retained jobs will retry"); }
+                await Task.Delay(1000, stoppingToken);
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+        finally { await Task.WhenAll(_active.Values); }
+    }
+
+    // Single scheduler owner. In-flight tasks survive ticks, so one slow channel never stalls the next tick.
+    internal async Task PumpAsync(DateTime now, CancellationToken ct)
+    {
+        foreach (var key in _active.Where(x => x.Value.IsCompleted).Select(x => x.Key).ToArray())
+        { await _active[key]; _active.Remove(key); }
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        Volatile.Write(ref _pending, await db.NotificationOutbox.CountAsync(x => x.Status == 0, ct));
+        if (_active.Count >= MaxConcurrentChannels) return;
+        var active = _active.Keys.ToArray();
+        var due = await db.NotificationOutbox.AsNoTracking()
+            .Where(x => x.Status == 0 && x.NextAttemptAt <= now && !active.Contains(x.ChannelId)
+                && db.NotificationChannels.Any(c => c.Id == x.ChannelId && c.Enabled)
+                && !db.NotificationOutbox.Any(prev => prev.Status == 0 && prev.ChannelId == x.ChannelId
+                    && prev.EventId == x.EventId && prev.Id < x.Id))
+            .GroupBy(x => x.ChannelId).Select(g => new { ChannelId = g.Key, Next = g.Min(x => x.NextAttemptAt) })
+            .OrderBy(x => x.Next).ThenBy(x => x.ChannelId).Take(MaxConcurrentChannels - _active.Count)
+            .Select(x => x.ChannelId).ToArrayAsync(ct);
+        foreach (var id in due) _active[id] = DeliverOneAsync(id, now, ct);
+    }
+
+    internal Task WaitForInFlightAsync() => Task.WhenAll(_active.Values);
+
+    private async Task DeliverOneAsync(int channelId, DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var channel = await db.NotificationChannels.AsNoTracking().SingleOrDefaultAsync(c => c.Id == channelId && c.Enabled, ct);
+            if (channel is null) return;
+            var row = await db.NotificationOutbox.Where(x => x.ChannelId == channelId && x.Status == 0 && x.NextAttemptAt <= now
+                && !db.NotificationOutbox.Any(prev => prev.Status == 0 && prev.ChannelId == channelId && prev.EventId == x.EventId && prev.Id < x.Id))
+                .OrderBy(x => x.NextAttemptAt).ThenBy(x => x.Id).FirstOrDefaultAsync(ct);
+            if (row is null) return;
+            var checkedAt = DateTime.UtcNow;
+            if (await db.AlertEvents.Where(e => e.Id == row.EventId).Join(db.Nodes, e => e.NodeId, n => (int?)n.Id, (e, n) => n)
+                .AnyAsync(n => n.MaintenanceUntilUtc > checkedAt, ct))
+            {
+                await db.NotificationOutbox.Where(x => x.Id == row.Id && x.Status == 0).ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, 3), ct);
                 return;
             }
-            logger.LogWarning("Alert {EventId} delivery via {Channel} failed (attempt {Attempt}): {Error}", job.Event.Id, channel.Name, attempt, result.Error);
-            if (attempt < RetryDelays.Length) await Task.Delay(RetryDelays[attempt - 1], ct);
+            // A maintenance API transaction may already have suppressed the selected row.
+            if (!await db.NotificationOutbox.AsNoTracking().AnyAsync(x => x.Id == row.Id && x.Status == 0, ct)) return;
+            DeliveryResult result;
+            var invalidPayload = false;
+            try
+            {
+                var job = JsonSerializer.Deserialize<NotificationJob>(row.Payload, JsonOpts);
+                if (job?.Event is null) throw new JsonException("Invalid notification payload");
+                result = await SendAsync(channel, job.Event, job.Node, ct, row.DeliveryId);
+            }
+            catch (JsonException)
+            {
+                invalidPayload = true;
+                result = new DeliveryResult(false, 0, "Invalid persisted notification payload", 0, null);
+            }
+            // Sending and committing cannot be atomic: on interruption this same DeliveryId may be retried.
+            // Re-read after HTTP so deleting a channel while a request is in flight does not resurrect it.
+            db.ChangeTracker.Clear();
+            row = await db.NotificationOutbox.SingleOrDefaultAsync(x => x.Id == row.Id, ct);
+            if (row is null) return;
+            row.Attempts++;
+            db.NotificationDeliveries.Add(new NotificationDelivery { EventId = row.EventId, ChannelId = channel.Id,
+                ChannelName = channel.Name, Kind = row.Kind, Attempt = row.Attempts, Ok = result.Ok,
+                StatusCode = result.StatusCode, Error = result.Error is null ? null : Truncate(result.Error),
+                ElapsedMs = result.ElapsedMs, CreatedAt = DateTime.UtcNow });
+            var trackedChannel = await db.NotificationChannels.FindAsync([channelId], ct);
+            if (trackedChannel is null) return;
+            trackedChannel.LastError = result.Ok ? null : Truncate(result.Error ?? "Delivery failed");
+            if (result.Ok) { trackedChannel.LastSuccessAt = DateTime.UtcNow; db.NotificationOutbox.Remove(row); }
+            else if (row.Status == 0)
+            {
+                if (invalidPayload || row.Attempts >= Math.Max(1, RetryDelays.Length)) row.Status = 2;
+                else row.NextAttemptAt = DateTime.UtcNow.Add(RetryDelays[row.Attempts - 1]);
+            }
+            await db.SaveChangesAsync(ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* the pending row remains durable */ }
+        catch (Exception ex) { logger.LogError(ex, "Notification delivery failed; outbox for channel {Channel} retained", channelId); }
     }
 
     private async Task RecordAsync(NotificationChannel channel, long? eventId, int kind, int attempt, DeliveryResult r, CancellationToken ct)
@@ -160,7 +221,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         return result;
     }
 
-    public async Task<DeliveryResult> SendAsync(NotificationChannel channel, AlertEvent ev, Node? node, CancellationToken ct)
+    public async Task<DeliveryResult> SendAsync(NotificationChannel channel, AlertEvent ev, Node? node, CancellationToken ct, string? deliveryId = null)
     {
         var sw = Stopwatch.StartNew();
         try
@@ -168,7 +229,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
             return channel.Type switch
             {
                 ChannelTypes.Telegram => await SendTelegramAsync(channel, ev, node, sw, ct),
-                ChannelTypes.Webhook => await SendWebhookAsync(channel, ev, node, sw, ct),
+                ChannelTypes.Webhook => await SendWebhookAsync(channel, ev, node, sw, ct, deliveryId),
                 _ => new DeliveryResult(false, 0, $"unknown channel type {channel.Type}", (int)sw.ElapsedMilliseconds, null),
             };
         }
@@ -211,7 +272,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : Truncate(body), (int)sw.ElapsedMilliseconds, Truncate(body));
     }
 
-    private async Task<DeliveryResult> SendWebhookAsync(NotificationChannel channel, AlertEvent ev, Node? node, Stopwatch sw, CancellationToken ct)
+    private async Task<DeliveryResult> SendWebhookAsync(NotificationChannel channel, AlertEvent ev, Node? node, Stopwatch sw, CancellationToken ct, string? deliveryId)
     {
         var cfg = JsonSerializer.Deserialize<WebhookConfig>(channel.ConfigJson, JsonOpts) ?? new WebhookConfig();
         if (cfg.ContentType is not ("application/json" or "text/plain" or "text/markdown"))
@@ -275,7 +336,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         var ts = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         req.Headers.UserAgent.Add(new ProductInfoHeaderValue("snm-master", typeof(NotificationDispatcher).Assembly.GetName().Version?.ToString(3) ?? "1.0"));
         req.Headers.TryAddWithoutValidation("X-SNM-Event", eventName);
-        req.Headers.TryAddWithoutValidation("X-SNM-Delivery", Guid.NewGuid().ToString("N"));
+        req.Headers.TryAddWithoutValidation("X-SNM-Delivery", deliveryId ?? Guid.NewGuid().ToString("N"));
         req.Headers.TryAddWithoutValidation("X-SNM-Timestamp", ts);
         if (!string.IsNullOrEmpty(cfg.Secret))
         {

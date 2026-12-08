@@ -5,6 +5,7 @@ export default {
   get: id => request.get(`/nodes/${id}`),
   create: data => request.post('/nodes', data),
   update: (id, data) => request.patch(`/nodes/${id}`, data),
+  maintenance: (id, data) => request.post(`/nodes/${id}/maintenance`, data),
   remove: id => request.delete(`/nodes/${id}`),
   rotateKey: id => request.post(`/nodes/${id}/rotate-key`),
   revealKey: id => request.post(`/nodes/${id}/reveal-key`),

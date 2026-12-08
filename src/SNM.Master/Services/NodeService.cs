@@ -132,6 +132,10 @@ public sealed class NodeService(
                 Vendor = meta.Vendor, Price = meta.Price, Currency = meta.Currency, BillingCycleMonths = meta.BillingCycleMonths, ExpiresAt = meta.ExpiresAt,
                 DaysLeft = meta.ExpiresAt is { } exp ? exp.DayNumber - todayLocal.DayNumber : null, AutoRenew = meta.AutoRenew, RenewUrl = meta.RenewUrl,
             },
+            Maintenance = new NodeMaintenanceDto { Active = meta.IsInMaintenance(now),
+                StartedAt = meta.MaintenanceStartedAtUtc is { } started ? DateTime.SpecifyKind(started, DateTimeKind.Utc) : null,
+                Until = meta.MaintenanceUntilUtc is { } deadline ? DateTime.SpecifyKind(deadline, DateTimeKind.Utc) : null,
+                Reason = meta.MaintenanceReason },
             Alerts = new NodeAlertsDto
             {
                 AlertsEnabled = meta.AlertsEnabled, CpuAlertPct = meta.CpuAlertPct, TrafficAlertPct = meta.TrafficAlertPct, OfflineAlertSec = meta.OfflineAlertSec, DiskAlertPct = meta.DiskAlertPct,
@@ -175,6 +179,50 @@ public sealed class NodeService(
         var dto = ToDetail(node, [], includeNotes: true);
         dto.AgentKey = entity.AgentKey;
         return dto;
+    }
+
+    /// <summary>Immediate timed maintenance; monitoring and node visibility are unchanged.</summary>
+    public async Task<NodeDetailDto> SetMaintenanceAsync(int id, JsonElement body, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (body.ValueKind != JsonValueKind.Object || !body.TryGetProperty("until", out var value))
+            throw ApiException.BadRequest("until 必须为带时区的截止时间或 null（结束维护）");
+        DateTime? until = null;
+        if (value.ValueKind != JsonValueKind.Null)
+        {
+            if (value.ValueKind != JsonValueKind.String || !Regex.IsMatch(value.GetString()!, @"(Z|[+-]\d{2}:\d{2})$")
+                || !value.TryGetDateTimeOffset(out var dto))
+                throw ApiException.BadRequest("until 必须为带时区的 ISO 8601 时间");
+            until = dto.UtcDateTime;
+            if (until <= now || until > now.AddDays(30)) throw ApiException.BadRequest("截止时间必须晚于现在，且不能超过30天");
+        }
+        string? reason = null;
+        if (body.TryGetProperty("reason", out var r) && r.ValueKind != JsonValueKind.Null)
+        {
+            if (r.ValueKind != JsonValueKind.String || r.GetString()!.Length > 200) throw ApiException.BadRequest("维护说明不能超过200字符");
+            reason = r.GetString()!.Trim();
+        }
+        using (await writeLock.AcquireAsync(ct))
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var entity = await db.Nodes.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NodeNotFound();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            if (until is not null)
+            {
+                // Extending an existing window must not reset anomaly counters again.
+                if (!entity.IsInMaintenance(now)) entity.MaintenanceStartedAtUtc = now;
+                entity.MaintenanceReason = reason;
+                await db.NotificationOutbox.Where(x => x.Status == 0 && db.AlertEvents.Any(e => e.Id == x.EventId && e.NodeId == id))
+                    .ExecuteUpdateAsync(set => set.SetProperty(x => x.Status, 3), ct);
+            }
+            else entity.MaintenanceReason = null;
+            entity.MaintenanceUntilUtc = until; entity.UpdatedAt = now;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            registry.Upsert(entity);
+        }
+        registry.RaiseNodesChanged(id);
+        return await GetAsync(id, ct);
     }
 
     public async Task<NodeDetailDto> UpdateAsync(int id, JsonElement body, CancellationToken ct)

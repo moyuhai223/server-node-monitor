@@ -40,6 +40,7 @@ import { STATUS_OPTIONS } from '@/constants/snm'
 import { useLiveStore } from '@/store'
 import { daysLeftTag, formatBps, formatDate, formatMb, formatRelative } from '@/utils/format'
 import OsBadge from '@/components/snm/OsBadge.vue'
+import MaintenanceControl from '@/components/snm/MaintenanceControl.vue'
 import api from './api'
 
 defineOptions({ name: 'Nodes' })
@@ -148,10 +149,11 @@ const columns = [
     const t = daysLeftTag(r.finance.daysLeft)
     return h('div', { class: 'flex-col text-12' }, [h('span', formatDate(r.finance.expiresAt)), h(NTag, { size: 'tiny', type: t.type, bordered: false }, () => t.text)])
   } },
-  { title: '操作', key: 'actions', width: 260, fixed: 'right', render: r => h('div', { class: 'flex items-center gap-4' }, [
+  { title: '操作', key: 'actions', width: 380, fixed: 'right', render: r => h('div', { class: 'flex items-center gap-4' }, [
     h(NButton, { size: 'small', quaternary, type: 'primary', onClick: () => router.push(`/nodes/${r.id}`) }, () => '详情'),
     h(NButton, { size: 'small', quaternary, onClick: () => formModal.value?.open(r) }, () => '编辑'),
     h(NButton, { size: 'small', quaternary, onClick: () => installModal.value?.open(r.id) }, () => '安装脚本'),
+    h(MaintenanceControl, { node: r, onSaved: () => $table.value?.handleSearch(true) }),
     h(NDropdown, {
       options: [
         { label: '查看密钥', key: 'reveal' },
