@@ -200,7 +200,7 @@ public static class SettingsEndpoints
         }
         if (body.TryGetProperty("ruleMask", out var rm))
         {
-            if (rm.ValueKind == JsonValueKind.Number && rm.TryGetInt32(out var mask) && mask is >= 0 and <= 254) ch.RuleMask = mask; else v.Add("ruleMask", "须在 0–254 之间");
+            if (rm.ValueKind == JsonValueKind.Number && rm.TryGetInt32(out var mask) && mask is >= 0 and <= 510) ch.RuleMask = mask; else v.Add("ruleMask", "须在 0–510 之间");
         }
         if (body.TryGetProperty("minSeverity", out var ms))
         {

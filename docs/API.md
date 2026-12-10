@@ -472,3 +472,15 @@ VoceChat 示例：URL 填 `/api/bot/send_to_user/用户ID` 对应的完整地址
 | POST | `/api/settings/themes/{id}/history/{revision}/restore` | 校验并恢复该主题历史包，返回主题信息；未知版本为 404 |
 
 **v1.3.0 离线恢复辅助**：`GET /api/system/backups/{id}/compatibility` 返回 `schema`、`currentSchema`、`needsMigration`、`bytes`，不可兼容返回 400；`GET /api/system/backups/{id}/restore-script` 下载需在主机上本地确认执行的脚本。两者仅限管理员，均不修改生产数据库。没有 HTTP 恢复接口。
+
+### 定时备份（Admin）
+
+`PATCH /api/settings` 示例：`{"backup":{"autoEnabled":true,"hour":3,"keep":7}}`。`hour` 为站点时区中的 0–23 整点，`keep` 为 1–30 份。`GET /api/settings` 返回生效设置。
+
+| 方法 | 路径 | 结果 |
+|---|---|---|
+| GET | `/api/system/backups/scheduled` | 自动快照列表，ID 为站点本地日期；与手动列表分开 |
+| GET | `/api/system/backups/scheduled/{yyyy-MM-dd}` | 下载自动快照（`no-store`），不接受文件路径 |
+| GET | `/api/system/backups/schedule/status` | `completedDay`、`lastAttemptUtc`、`lastSuccessUtc`、`retryUtc`、`lastError` 和 `openEventId`，未运行时为 null |
+
+备份告警的 `rule` 为 8（渠道掩码 `1 << 8`），严重级别为警告，`nodeId` 为 null；失败和恢复共享事件 ID。

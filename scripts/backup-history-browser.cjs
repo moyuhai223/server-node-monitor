@@ -18,6 +18,20 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin+'/admin/settings');await page.getByPlaceholder('用户名',{exact:true}).fill('admin');await page.getByPlaceholder('密码',{exact:true}).fill(password);await page.getByRole('button',{name:'登录',exact:true}).click();await page.waitForURL('**/settings');
   await page.getByText('数据库备份',{exact:true}).first().click();
+  const panel=page.locator('.n-card').filter({has:page.getByText('定时备份',{exact:true})});
+  await panel.getByRole('switch').click();
+  for(const [name,value] of [['执行时间','0'],['保留份数','2']]) {
+    const input=panel.locator('.n-form-item').filter({hasText:name}).locator('input');await input.fill(value);await input.press('Tab');
+  }
+  const saved=page.waitForResponse(r=>r.url().endsWith('/api/settings')&&r.request().method()==='PATCH');
+  await panel.getByRole('button',{name:'保存备份计划'}).click();const cfg=(await (await saved).json()).data.backup;
+  assert.deepEqual([cfg.autoEnabled,cfg.hour,cfg.keep],[true,0,2]);
+  const scheduled=path.join(temp,'data','backups','scheduled');
+  for(let i=0;i<90 && !(fs.existsSync(scheduled)&&fs.readdirSync(scheduled).some(n=>n.endsWith('.db')));i++)await sleep(1000);
+  await panel.getByRole('button',{name:'刷新定时备份'}).click();const autoDownload=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'下载自动备份'}).click();
+  assert.equal(fs.readFileSync(await (await autoDownload).path()).subarray(0,16).toString(),'SQLite format 3\0');
+  console.log('PASS UI: persisted schedule, real hosted tick, download verified scheduled SQLite snapshot');
   await page.getByRole('button',{name:'创建一致性快照'}).click();
   await page.getByRole('button',{name:'检查兼容性'}).click();await page.getByText(/与当前 Master 一致/).waitFor();
   const scriptDownload=page.waitForEvent('download');await page.getByRole('button',{name:'下载离线恢复脚本'}).click();

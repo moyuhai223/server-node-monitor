@@ -675,6 +675,8 @@ SNM_GEOIP_DATASET=server-country
 ### 7.1 备份
 
 - **管理后台**：在「系统设置 → 数据库备份」创建一致性快照、下载或删除。快照包含创建时已提交的 WAL 数据，独立通过 `PRAGMA quick_check` 才加入列表。手动备份存放在 `<DataDir>/backups/manual/`，限 10 份；满额时拒绝新建，不自动删除。含节点与渠道等私密信息，下载后请加密保管。它不是整机备份：主题、主题历史、外部密钥和配置文件须另行保存。没有在线还原接口，恢复前应停服并保留当前数据目录副本。
+- **定时备份**：在「系统设置 → 数据库备份 → 定时备份」打开开关并保存。默认关闭；开启后默认按站点时区每天 03:00 执行，保留最近 7 份（可设 1–30）。Master 每分钟检查，过点启动只补当天；同一天重启或夏令时重复小时不会重复保存。自动快照使用 `<DataDir>/backups/scheduled/YYYY-MM-DD.db`，仅在通过校验之后清理旧自动快照，手动快照不参与轮换。建议定期下载到其他机器；本机快照不是异地容灾。
+- **失败通知**：在「系统设置 → 通知渠道」启用 Telegram 或 Webhook，规则选择“全部”或“定时备份失败”，最低级别不高于“警告”。失败后间隔 30 分钟重试，连续失败归为一个事件，下一次成功后发送恢复。关闭全局告警会停止通知。若运行数据库本身不可写，告警队列也无法落盘，此时检查 Master 日志并使用外部磁盘监控。
 - **在线一致备份(推荐)**:`sqlite3 /var/lib/snm-master/snm.db ".backup '/var/lib/snm-master/backups/snm-$(date +%F-%H%M).db'"` 或 `sqlite3 snm.db "VACUUM INTO '/var/lib/snm-master/backups/snm-$(date +%F).db'"`(SQLite ≥ 3.27)。两者在 WAL 模式下都能得到一致快照,不需要停服。
 - **文件级备份**:必须先 `systemctl stop snm-master`,再复制 `snm.db`、`snm.db-wal`、`snm.db-shm` 三个文件(或先执行 `sqlite3 snm.db "PRAGMA wal_checkpoint(TRUNCATE);"` 再只复制 `snm.db`)。**只复制运行中的 `snm.db` 会丢失 WAL 中尚未检查点的最近数据,甚至得到不一致文件。**
 - 定时任务示例(每日 03:40,保留 14 份):

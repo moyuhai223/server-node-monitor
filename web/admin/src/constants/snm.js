@@ -1,4 +1,4 @@
-export const RULE_NAMES = { 1: '离线', 2: 'CPU 高负载', 3: '流量预警', 4: '流量超限', 5: '即将到期', 6: '磁盘告急', 7: '探测失败' }
+export const RULE_NAMES = { 1: '离线', 2: 'CPU 高负载', 3: '流量预警', 4: '流量超限', 5: '即将到期', 6: '磁盘告急', 7: '探测失败', 8: '定时备份失败' }
 export const RULE_OPTIONS = Object.entries(RULE_NAMES).map(([value, label]) => ({ value: Number(value), label }))
 
 export const SEVERITY = { 1: '提示', 2: '警告', 3: '严重' }

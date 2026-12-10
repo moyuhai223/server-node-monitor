@@ -1,4 +1,5 @@
 using SNM.Master.Services;
+using SNM.Master.Background;
 
 namespace SNM.Master.Api.Endpoints;
 
@@ -14,13 +15,18 @@ public static class BackupEndpoints
             NodesEndpoints.Audit(lf, ctx, $"create database backup {snapshot.Id}", warn: true);
             return Results.Created($"/api/system/backups/{snapshot.Id}", ApiResponse.Ok(snapshot));
         });
-        g.MapGet("/{id}", (string id, DatabaseBackups backups, HttpContext ctx, ILoggerFactory lf) =>
+        g.MapGet("/schedule/status", async (BackupSchedulerService scheduler, CancellationToken ct) =>
+            Results.Ok(ApiResponse.Ok(await scheduler.StatusAsync(ct))));
+        g.MapGet("/scheduled", (DatabaseBackups backups) => Results.Ok(ApiResponse.Ok(backups.List(true))));
+        g.MapGet("/scheduled/{id}", (string id, DatabaseBackups backups, HttpContext ctx, ILoggerFactory lf) => Download(id, true, backups, ctx, lf));
+        g.MapGet("/{id}", (string id, DatabaseBackups backups, HttpContext ctx, ILoggerFactory lf) => Download(id, false, backups, ctx, lf));
+        static IResult Download(string id, bool scheduled, DatabaseBackups backups, HttpContext ctx, ILoggerFactory lf)
         {
-            var stream = backups.Open(id);
+            var stream = backups.Open(id, scheduled);
             ctx.Response.Headers.CacheControl = "no-store";
             NodesEndpoints.Audit(lf, ctx, $"download database backup {id}", warn: true);
             return Results.File(stream, "application/octet-stream", $"snm-{id}.db");
-        });
+        }
         g.MapGet("/{id}/compatibility", (string id, DatabaseBackups backups) => Results.Ok(ApiResponse.Ok(backups.Compatibility(id))));
         g.MapGet("/{id}/restore-script", (string id, DatabaseBackups backups, HttpContext ctx) =>
         {

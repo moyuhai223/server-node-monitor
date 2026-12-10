@@ -1,4 +1,5 @@
 <template>
+  <BackupSchedule @download="item => download(item, { scheduled: true })" />
   <n-card title="数据库备份" size="small">
     <n-alert type="warning" title="备份含私密数据" :bordered="false">
       快照仅包含 SQLite 数据库，不含主题文件、配置文件或密钥文件。下载后请妥善保管；恢复需要停机操作，后台不会覆盖运行中的数据库。
@@ -18,7 +19,7 @@
           <n-space>
             <n-button size="small" @click="download(item)">下载</n-button>
             <n-button size="small" @click="inspect(item)">检查兼容性</n-button>
-            <n-button size="small" @click="download(item, true)">下载离线恢复脚本</n-button>
+            <n-button size="small" @click="download(item, { script: true })">下载离线恢复脚本</n-button>
             <n-button size="small" type="error" secondary @click="remove(item)">删除</n-button>
           </n-space>
         </template>
@@ -29,6 +30,7 @@
 
 <script setup>
 import { request } from '@/utils'
+import BackupSchedule from './BackupSchedule.vue'
 
 const url = '/system/backups'
 const items = ref([])
@@ -53,8 +55,9 @@ async function create() {
   }
   finally { creating.value = false }
 }
-async function download(item, script = false) {
-  const blob = await request.get(`${url}/${item.id}${script ? '/restore-script' : ''}`, { responseType: 'blob', timeout: 0 })
+async function download(item, { scheduled = false, script = false } = {}) {
+  const target = `${url}/${scheduled ? 'scheduled/' : ''}${item.id}${script ? '/restore-script' : ''}`
+  const blob = await request.get(target, { responseType: 'blob', timeout: 0 })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
   link.download = script ? 'restore-master.sh' : `snm-${item.id}.db`

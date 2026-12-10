@@ -16,6 +16,7 @@ public static class AlertTexts
         AlertRule.TrafficExceeded => "流量超限",
         AlertRule.Expiry => "即将到期",
         AlertRule.ProbeFailure => "探测失败",
+        AlertRule.BackupFailure => "定时备份失败",
             AlertRule.DiskHigh => "磁盘告急",
         _ => "告警",
     };
@@ -35,6 +36,7 @@ public static class AlertTexts
         AlertRule.TrafficExceeded => "traffic_exceeded",
         AlertRule.Expiry => "expiry",
         AlertRule.ProbeFailure => "probe_failure",
+        AlertRule.BackupFailure => "backup_failure",
             AlertRule.DiskHigh => "disk_high",
         _ => "unknown",
     };

@@ -130,6 +130,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<MinuteFlushService
 builder.Services.AddHostedService<RealtimeBroadcaster>();
 builder.Services.AddHostedService<HourlyRollupService>();
 builder.Services.AddHostedService<DailyRollupService>();
+builder.Services.AddSingleton<BackupSchedulerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BackupSchedulerService>());
 builder.Services.AddHostedService<RetentionService>();
 builder.Services.AddHostedService<GeoIpRefreshService>();
 

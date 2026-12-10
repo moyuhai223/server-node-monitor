@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.Data.Sqlite;
 using SNM.Master.Api;
 
@@ -9,36 +10,42 @@ public sealed class DatabaseBackups(DataPaths paths)
 {
     private const int Limit = 10;
     private readonly SemaphoreSlim _writer = new(1);
-    private string Root => Path.Combine(paths.BackupsDir, "manual");
+    private string Root(bool scheduled) => Path.Combine(paths.BackupsDir, scheduled ? "scheduled" : "manual");
     private static readonly UnixFileMode PrivateDir = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
-    private void EnsureRoot()
+    private static bool ValidId(string id, bool scheduled) => scheduled
+        ? DateOnly.TryParseExact(id, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
+        : Guid.TryParseExact(id, "N", out _);
+
+    private string EnsureRoot(bool scheduled)
     {
-        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(Root);
-        else Directory.CreateDirectory(Root, PrivateDir);
-        foreach (var dir in new[] { paths.BackupsDir, Root })
-            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) throw new IOException("备份目录不能是符号链接");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Root, PrivateDir);
+        var root = Root(scheduled);
+        foreach (var dir in new[] { paths.BackupsDir, root })
+        {
+            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
+            else Directory.CreateDirectory(dir, PrivateDir);
+            if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0) throw new IOException("备份目录不能是链接");
+        }
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(root, PrivateDir);
+        return root;
     }
 
-    private static BackupInfo Info(FileInfo f) => new(Path.GetFileNameWithoutExtension(f.Name), f.LastWriteTimeUtc, f.Length);
-    public BackupInfo[] List()
+    private static BackupInfo Info(FileInfo file) => new(Path.GetFileNameWithoutExtension(file.Name), file.LastWriteTimeUtc, file.Length);
+    public BackupInfo[] List(bool scheduled = false) => new DirectoryInfo(EnsureRoot(scheduled)).EnumerateFiles("*.db")
+        .Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && ValidId(Path.GetFileNameWithoutExtension(f.Name), scheduled))
+        .Select(Info).OrderByDescending(f => f.CreatedUtc).ToArray();
+
+    private string Existing(string id, bool scheduled)
     {
-        EnsureRoot();
-        return new DirectoryInfo(Root).EnumerateFiles("*.db").Where(f => (f.Attributes & FileAttributes.ReparsePoint) == 0 && Guid.TryParseExact(Path.GetFileNameWithoutExtension(f.Name), "N", out _))
-            .Select(Info).OrderByDescending(f => f.CreatedUtc).ToArray();
-    }
-    private string Existing(string id)
-    {
-        EnsureRoot();
-        if (!Guid.TryParseExact(id, "N", out var guid)) throw ApiException.NotFound();
-        var path = Path.Combine(Root, guid.ToString("N") + ".db");
-        if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw ApiException.NotFound();
-        return path;
+        if (!ValidId(id, scheduled)) throw ApiException.NotFound();
+        var name = scheduled ? id : Guid.ParseExact(id, "N").ToString("N");
+        var file = Path.Combine(EnsureRoot(scheduled), name + ".db");
+        if (!File.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw ApiException.NotFound();
+        return file;
     }
     public RestoreInfo Compatibility(string id)
     {
-        var file = Existing(id);
+        var file = Existing(id, false);
         try { return OfflineRestore.Inspect(file, full: false); }
         catch (Exception ex) when (ex is InvalidDataException or SqliteException)
         { throw ApiException.BadRequest("备份与当前 Master 不兼容：" + ex.Message); }
@@ -51,15 +58,15 @@ public sealed class DatabaseBackups(DataPaths paths)
         var data = "'" + paths.DataDir.Replace("'", "'\"'\"'") + "'";
         return reader.ReadToEnd().Replace("\r\n", "\n").Replace("@@ID@@", Guid.ParseExact(id, "N").ToString("N")).Replace("@@DATA@@", data);
     }
-    public Stream Open(string id)
+    public Stream Open(string id, bool scheduled = false)
     {
-        try { return new FileStream(Existing(id), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
+        try { return new FileStream(Existing(id, scheduled), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
         catch (FileNotFoundException) { throw ApiException.NotFound(); }
     }
     public async Task DeleteAsync(string id, CancellationToken ct)
     {
         await _writer.WaitAsync(ct);
-        try { File.Delete(Existing(id)); }
+        try { File.Delete(Existing(id, false)); }
         finally { _writer.Release(); }
     }
 
@@ -70,38 +77,69 @@ public sealed class DatabaseBackups(DataPaths paths)
         return c;
     }
 
-    public async Task<BackupInfo> CreateAsync(CancellationToken ct)
+    public Task<BackupInfo> CreateAsync(CancellationToken ct) => CreateCoreAsync(null, 0, ct);
+
+    internal Task<BackupInfo> CreateScheduledAsync(DateOnly day, int keep, CancellationToken ct)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(keep, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(keep, 30);
+        return CreateCoreAsync(day, keep, ct);
+    }
+
+    private async Task<BackupInfo> CreateCoreAsync(DateOnly? day, int keep, CancellationToken ct)
     {
         if (!await _writer.WaitAsync(0, ct)) throw ApiException.Business(409, 409, "另一项备份操作正在进行");
         try
         {
-            if (List().Length >= Limit) throw ApiException.Business(409, 409, "已达 10 份上限，请先下载并删除不需要的备份");
-            var id = Guid.NewGuid().ToString("N");
-            var tmp = Path.Combine(Root, id + ".partial");
-            var final = Path.ChangeExtension(tmp, ".db");
-            try
+            var scheduled = day.HasValue;
+            if (!scheduled && List().Length >= Limit) throw ApiException.Business(409, 409, "已达 10 份上限，请先下载并删除不需要的备份");
+            var id = day?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? Guid.NewGuid().ToString("N");
+            var root = EnsureRoot(scheduled);
+            var final = Path.Combine(root, id + ".db");
+            if (scheduled && File.Exists(final))
             {
-                await Task.Run(() =>
-                {
-                    using (var live = Connect(paths.DbPath, SqliteOpenMode.ReadWrite))
-                    using (var cmd = live.CreateCommand())
-                    {
-                        cmd.CommandText = "VACUUM INTO $file";
-                        cmd.Parameters.AddWithValue("$file", tmp);
-                        cmd.ExecuteNonQuery();
-                    }
-                    if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                    using var copy = Connect(tmp, SqliteOpenMode.ReadOnly);
-                    using var check = copy.CreateCommand();
-                    check.CommandText = "PRAGMA quick_check";
-                    if (!Equals(check.ExecuteScalar(), "ok")) throw new IOException("数据库快照校验失败");
-                }, ct);
-                ct.ThrowIfCancellationRequested();
-                File.Move(tmp, final);
-                return Info(new FileInfo(final));
+                // A restart can fall between publishing a verified snapshot and recording the day's outcome.
+                await Task.Run(() => Verify(Existing(id, true)), ct);
             }
-            finally { File.Delete(tmp); }
+            else
+            {
+                var tmp = Path.Combine(root, id + ".partial");
+                try
+                {
+                    File.Delete(tmp); // a previous interrupted VACUUM is never a published snapshot
+                    await Task.Run(() =>
+                    {
+                        using (var live = Connect(paths.DbPath, SqliteOpenMode.ReadWrite))
+                        using (var cmd = live.CreateCommand())
+                        {
+                            cmd.CommandText = "VACUUM INTO $file";
+                            cmd.Parameters.AddWithValue("$file", tmp);
+                            cmd.ExecuteNonQuery();
+                        }
+                        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                        Verify(tmp);
+                    }, ct);
+                    ct.ThrowIfCancellationRequested();
+                    File.Move(tmp, final);
+                }
+                finally { File.Delete(tmp); }
+            }
+            if (scheduled)
+            {
+                // Protect today's snapshot even if the site changes timezone or its clock is corrected.
+                foreach (var stale in List(true).Where(f => f.Id != id).OrderByDescending(f => f.Id, StringComparer.Ordinal).Skip(keep - 1))
+                    File.Delete(Existing(stale.Id, true));
+            }
+            return Info(new FileInfo(final));
         }
         finally { _writer.Release(); }
+    }
+
+    private static void Verify(string path)
+    {
+        using var copy = Connect(path, SqliteOpenMode.ReadOnly);
+        using var check = copy.CreateCommand();
+        check.CommandText = "PRAGMA quick_check";
+        if (!Equals(check.ExecuteScalar(), "ok")) throw new IOException("数据库快照校验失败");
     }
 }

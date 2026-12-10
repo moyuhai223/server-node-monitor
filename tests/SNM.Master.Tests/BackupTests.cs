@@ -1,5 +1,7 @@
 using System.Net;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using SNM.Master.Services;
 
 namespace SNM.Master.Tests;
 
@@ -48,4 +50,25 @@ public class BackupTests(MasterFactory factory) : IClassFixture<MasterFactory>
         Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(path)).StatusCode);
     }
+    [Fact]
+    public async Task ScheduledRoutesAreAdminOnlyAndSettingsHaveBounds()
+    {
+        using var admin = await factory.LoginAsync(); using var guest = factory.CreateClient();
+        foreach (var path in new[] { "/scheduled", "/schedule/status", "/scheduled/2026-12-11" })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(Url + path)).StatusCode);
+        var settings = (await MasterFactory.DataAsync(await admin.GetAsync("/api/settings"))).GetProperty("backup");
+        Assert.False(settings.GetProperty("autoEnabled").GetBoolean());
+        Assert.Equal(7, settings.GetProperty("keep").GetInt32());
+        foreach (var keep in new[] { 0, 31 })
+            Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchJsonAsync("/api/settings", new { backup = new { keep } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PatchJsonAsync("/api/settings", new { backup = new { hour = 24 } })).StatusCode);
+        var saved = await admin.PatchJsonAsync("/api/settings", new { backup = new { keep = 11 } }); saved.EnsureSuccessStatusCode();
+        Assert.Equal(11, (await MasterFactory.DataAsync(saved)).GetProperty("backup").GetProperty("keep").GetInt32());
+        var store = factory.Services.GetRequiredService<DatabaseBackups>();
+        var f = await store.CreateScheduledAsync(new DateOnly(2026, 12, 11), 2, default);
+        using var data = await admin.GetAsync(Url + "/scheduled/" + f.Id);
+        Assert.True(data.Headers.CacheControl!.NoStore); Assert.Equal(f.Bytes, (await data.Content.ReadAsByteArrayAsync()).LongLength);
+        Assert.Equal(HttpStatusCode.NotFound, (await admin.GetAsync(Url + "/" + f.Id)).StatusCode);
+    }
+
 }

@@ -51,6 +51,9 @@ public sealed class SettingsSnapshot
     public int LoginMaxFailures = 5;
     public int LoginLockMinutes = 15;
     public bool GeoIpEnabled = true;
+    public bool AutoBackupEnabled;
+    public int AutoBackupHour = 3;
+    public int AutoBackupKeep = 7;
     public int RetentionAlertEventDays = 180;
     public int RetentionDeliveryDays = 30;
     public int RetentionTrafficDailyDays = 400;
@@ -159,6 +162,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
         ["geoip.ipv4Rows"] = new("0", Any, ReadOnly: true),
         ["geoip.ipv6Rows"] = new("0", Any, ReadOnly: true),
         ["geoip.lastError"] = new("\"\"", Any, ReadOnly: true),
+        ["backup.autoEnabled"] = new("false", Bool),
+        ["backup.hour"] = new("3", Int(0, 23)),
+        ["backup.keep"] = new("7", Int(1, 30)),
         ["retention.alertEventDays"] = new("180", Int(7, 3650)),
         ["retention.deliveryDays"] = new("30", Int(7, 365)),
         ["retention.trafficDailyDays"] = new("400", Int(31, 3650)),
@@ -367,6 +373,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
             LoginMaxFailures = GetInt("auth.loginMaxFailures"),
             LoginLockMinutes = GetInt("auth.loginLockMinutes"),
             GeoIpEnabled = GetBool("geoip.enabled"),
+            AutoBackupEnabled = GetBool("backup.autoEnabled"),
+            AutoBackupHour = GetInt("backup.hour"),
+            AutoBackupKeep = GetInt("backup.keep"),
             RetentionAlertEventDays = GetInt("retention.alertEventDays"),
             RetentionDeliveryDays = GetInt("retention.deliveryDays"),
             RetentionTrafficDailyDays = GetInt("retention.trafficDailyDays"),
