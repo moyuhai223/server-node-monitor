@@ -48,6 +48,9 @@ test('release and Docker build the optional source with a frozen lockfile', asyn
 test('Emerald forwards only the public OS label while specs are enabled', () => {
   const sample = {...node, os:'Debian 12', osIcon:'debian', kernel:'private', hostname:'private'};
   assert.equal(toMonitorNode(sample,{showSpecs:true}).os,'Debian 12');
+  assert.equal(toMonitorNode(sample,{showSpecs:false,showOs:true}).os,'Debian 12');
+  assert.equal(toMonitorNode(sample,{showSpecs:true,showOs:false}).os,'');
+  assert.equal(toMonitorNode(sample,{showCountry:false}).country,'');
   for (const site of [{showSpecs:false},{}]) assert.equal(toMonitorNode(sample,site).os,'');
   for (const os of [null, undefined, 42, ' ']) assert.equal(toMonitorNode({...sample,os},{showSpecs:true}).os,'');
   const result=toMonitorNode(sample,{showSpecs:true});

@@ -16,6 +16,7 @@ public class PublicPushProjectionTests
         {
             settings.Snapshot.ShowTraffic = enabled;
             settings.Snapshot.ShowSpecs = enabled;
+            settings.Snapshot.ShowOs = enabled;
             var batch = builder.PublicBatch([visible, privateNode], DateTime.UtcNow);
             var metadata = builder.PublicMetadata();
             var item = Assert.Single(MessagePackSerializer.Deserialize<PublicBatchDto>(MessagePackSerializer.Serialize(batch)).Items);

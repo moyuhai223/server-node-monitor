@@ -47,12 +47,10 @@ public sealed class RealtimeBroadcaster : SnmBackgroundService
 
         foreach (var node in Registry.All)
         {
-            bool probesDirty;
-            lock (node.Sync) { probesDirty = node.ProbesDirty; node.ProbesDirty = false; }
-            if (probesDirty)
+            if (_probes.Pending(node) is { } report)
             {
-                var report = new PublicProbeBatchDto { Id = node.Id, Probes = _probes.Snapshot(node) };
-                if (_builder.IsPublicVisible(node)) await _publicHub.Clients.All.SendAsync("probes", report, ct);
+                if (_settings.Snapshot.ShowProbes && _builder.IsPublicVisible(node)) await _publicHub.Clients.All.SendAsync("probeDelta", report, ct);
+                _probes.Complete(node, report);
             }
             var meta = node.Meta;
             var timeout = meta.OfflineAlertSec ?? snap.OfflineTimeoutSec;

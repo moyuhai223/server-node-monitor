@@ -110,8 +110,21 @@ public sealed class NodeRuntime
 
     /// <summary>Guards hub-side mutations (register/hb/status may arrive on different connections).</summary>
     public readonly Lock Sync = new();
-    public readonly Dictionary<string, Queue<PublicProbePointDto>> ProbeSamples = new();
+    public sealed class ProbeWindow(long stream)
+    {
+        public long Stream { get; } = stream;
+        public long End;
+        public long Sent;
+        public long AlarmEpoch;
+        public DateTime? AlarmMaintenanceStart;
+        public Queue<(long Seq, long Ts, byte Status)> AlarmPoints { get; } = new();
+        public Queue<PublicProbePointDto> Points { get; } = new();
+    }
+    public long NextProbeStream;
+    public readonly Dictionary<string, ProbeWindow> ProbeSamples = new();
     public bool ProbesDirty;
+    // Guarded by Sync; minute flush detaches these deltas, never the public ring buffer.
+    public readonly Dictionary<(long Hour, string Revision), ProbeHour> PendingProbeHours = new();
 
     public int Id => Meta.Id;
 

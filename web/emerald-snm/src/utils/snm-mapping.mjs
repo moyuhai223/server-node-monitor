@@ -12,12 +12,12 @@ export function toMonitorNode(node, site = {}, now = Date.now()) {
   const l = node.live || {}, mem = site.showSpecs === false ? 0 : (node.memMb || 0) * 1048576, disk = site.showSpecs === false ? 0 : (node.diskMb || 0) * 1048576;
   return {
     id: node.id, name: node.name, sort: node.order, public: true, online: !!l.online,
-    country: node.cc || '', group: node.cc || '', last_seen: (l.ts || 0) / 1000,
+    country: site.showCountry === false ? '' : node.cc || '', group: site.showCountry === false ? '' : node.cc || '', last_seen: (l.ts || 0) / 1000,
     last_seen_ago: l.ts ? Math.max(0, (now-l.ts)/1000) : null,
     cpu_cores: site.showSpecs === false ? 0 : node.cores || 0, mem_total: mem, disk_total: disk,
     metrics: l.ts ? { uptime:l.up || 0, cpu:(l.cpu || 0)/10, load:[], mem_total:mem, mem_used:mem*(l.mem || 0)/1000, mem_percent:(l.mem || 0)/10, disk_total:disk, disk_used:disk*(l.disk || 0)/1000, disk_percent:(l.disk || 0)/10, net_rx:l.rx || 0, net_tx:l.tx || 0 } : null,
     // Only the public SDK label, never the agent banner or a guessed host OS.
-    os:site.showSpecs === true && typeof node.os === 'string' ? node.os.trim() : '', kernel:'', arch:'', virt:'', cpu_name:'', agent_version:'',
+    os:(site.showOs ?? site.showSpecs) === true && typeof node.os === 'string' ? node.os.trim() : '', kernel:'', arch:'', virt:'', cpu_name:'', agent_version:'',
     traffic_limit:site.showTraffic === false ? 0 : node.tLimit || 0, traffic_mode:'sum', month_used:site.showTraffic === false ? undefined : l.tUsed,
   };
 }

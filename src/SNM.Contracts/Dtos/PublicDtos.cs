@@ -11,6 +11,9 @@ public sealed class PublicSiteDto
 {
     [Key("title")] public string Title { get; set; } = "";
     [Key("subtitle")] public string Subtitle { get; set; } = "";
+    [Key("showOs")] public bool ShowOs { get; set; } = true;
+    [Key("showCountry")] public bool ShowCountry { get; set; } = true;
+    [Key("showProbes")] public bool ShowProbes { get; set; } = true;
     [Key("showSpecs")] public bool ShowSpecs { get; set; }
     [Key("showTraffic")] public bool ShowTraffic { get; set; }
     [Key("offlineSec")] public int OfflineTimeoutSec { get; set; }

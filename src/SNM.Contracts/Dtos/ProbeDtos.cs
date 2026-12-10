@@ -44,6 +44,8 @@ public sealed class PublicProbePointDto
 public sealed class PublicProbeDto
 {
     [Key("id")] public int Id { get; set; }
+    [Key("stream")] public long Stream { get; set; }
+    [Key("end")] public long End { get; set; }
     [Key("name")] public string Name { get; set; } = "";
     [Key("kind")] public byte Kind { get; set; }
     [Key("interval")] public int IntervalSec { get; set; }
@@ -51,8 +53,17 @@ public sealed class PublicProbeDto
 }
 
 [MessagePackObject]
+public sealed class PublicProbeUpdateDto
+{
+    [Key("id")] public int Id { get; set; }
+    [Key("stream")] public long Stream { get; set; }
+    [Key("end")] public long End { get; set; }
+    [Key("points")] public PublicProbePointDto[] Points { get; set; } = [];
+}
+
+[MessagePackObject]
 public sealed class PublicProbeBatchDto
 {
     [Key("id")] public int Id { get; set; }
-    [Key("probes")] public PublicProbeDto[] Probes { get; set; } = [];
+    [Key("updates")] public PublicProbeUpdateDto[] Updates { get; set; } = [];
 }

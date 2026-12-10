@@ -21,7 +21,8 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
     {
         return new PublicSiteDto
         {
-            Title = s.PublicTitle, Subtitle = s.PublicSubtitle, ShowSpecs = s.ShowSpecs, ShowTraffic = s.ShowTraffic, OfflineTimeoutSec = s.OfflineTimeoutSec,
+            Title = s.PublicTitle, Subtitle = s.PublicSubtitle, ShowOs = s.ShowOs, ShowCountry = s.ShowCountry, ShowProbes = s.ShowProbes,
+            ShowSpecs = s.ShowSpecs, ShowTraffic = s.ShowTraffic, OfflineTimeoutSec = s.OfflineTimeoutSec,
             Theme = s.Theme, ThemeOptions = s.ThemeOptions,
         };
     }
@@ -67,12 +68,12 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
     private PublicNodeDto PublicNode(NodeRuntime n, bool withHistory, SettingsSnapshot s)
     {
         var meta = n.Meta;
-        var (os, icon) = s.ShowSpecs ? PublicOsLabel.Describe(meta.Os) : ("", "");
+        var (os, icon) = s.ShowOs ? PublicOsLabel.Describe(meta.Os) : ("", "");
         return new PublicNodeDto
         {
             Id = n.Id,
             Name = meta.PublicName,
-            Cc = n.CountryCode,
+            Cc = s.ShowCountry ? n.CountryCode : "",
             OsLabel = os, OsIcon = icon,
             Order = meta.SortOrder,
             Cores = s.ShowSpecs ? (ushort)Math.Clamp(meta.CpuCores, 0, ushort.MaxValue) : (ushort)0,
@@ -81,12 +82,15 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
             TrafficLimitBytes = s.ShowTraffic ? (ulong)Math.Max(meta.TrafficLimitBytes, 0) : 0,
             Live = PublicLive(n, s),
             Hist = withHistory ? PublicHistory(n) : null,
-            Probes = probes.Snapshot(n),
+            Probes = s.ShowProbes ? probes.Snapshot(n) : [],
         };
     }
 
     private PublicNodeDto[] PublicNodeList(bool withHistory, SettingsSnapshot s) =>
         PublicNodes().Select(n => PublicNode(n, withHistory, s)).ToArray();
+
+    public PublicProbeDto? PublicProbeWindow(int nodeId, int targetId) =>
+        settings.Snapshot.ShowProbes && registry.Get(nodeId) is { } node ? probes.PublicWindow(node, targetId) : null;
 
     public PublicNodeDto[] PublicMetadata() => PublicNodeList(false, settings.Snapshot);
 

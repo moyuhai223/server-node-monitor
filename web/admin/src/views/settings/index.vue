@@ -13,6 +13,9 @@
             </n-form-item>
             <n-form-item label="时区"><n-select v-model:value="settings.site.timeZone" filterable :options="TIMEZONES" /></n-form-item>
             <n-form-item label="大屏显示规格"><n-switch v-model:value="settings.public.showSpecs" /></n-form-item>
+            <n-form-item label="大屏显示操作系统"><n-switch v-model:value="settings.public.showOs" /></n-form-item>
+            <n-form-item label="大屏显示国家/地区"><n-switch v-model:value="settings.public.showCountry" /></n-form-item>
+            <n-form-item label="大屏显示探测线路与结果"><n-switch v-model:value="settings.public.showProbes" /></n-form-item>
             <n-form-item label="大屏显示流量"><n-switch v-model:value="settings.public.showTraffic" /></n-form-item>
             <n-button type="primary" :loading="saving" @click="save(['site', 'public'])">保存</n-button>
           </n-form>
@@ -46,6 +49,7 @@
             <n-form-item label="到期巡检时刻 (时)"><n-input-number v-model:value="settings.alert.expiryCheckHour" :min="0" :max="23" /></n-form-item>
             <n-form-item label="冷却时间 (分钟)"><n-input-number v-model:value="settings.alert.cooldownMin" :min="30" :max="60" /><span class="ml-12 text-12 opacity-50">同一告警在冷却期内不重复通知</span></n-form-item>
             <n-form-item label="持续提醒间隔 (分钟)"><n-input-number v-model:value="settings.alert.repeatMin" :min="0" :max="1440" /><span class="ml-12 text-12 opacity-50">0 = 不重复提醒</span></n-form-item>
+            <n-form-item label="探测告警"><n-switch v-model:value="settings.alert.probeEnabled" /><span class="ml-12 text-12 opacity-50">连续 3 次失败告警，连续 2 次成功恢复</span></n-form-item>
             <n-form-item label="磁盘告警"><n-switch v-model:value="settings.alert.diskEnabled" /></n-form-item>
             <n-form-item label="磁盘阈值 (%)"><n-input-number v-model:value="settings.alert.diskPct" :min="50" :max="100" /></n-form-item>
             <n-button type="primary" :loading="saving" @click="save(['alert'])">保存</n-button>

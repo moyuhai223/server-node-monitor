@@ -28,6 +28,7 @@ public sealed class AlertEngine : SnmBackgroundService
         public DateTime? CooldownUntil;
         public double LastValue;
         public long? OpenEventId;
+        public long ProbeEpoch = -1, ProbeSeq, ProbeTs;
         public bool Dirty;
     }
 
@@ -35,16 +36,18 @@ public sealed class AlertEngine : SnmBackgroundService
 
     private readonly IDbContextFactory<SnmDbContext> _dbFactory;
     private readonly SettingsService _settings;
+    private readonly ProbeService _probes;
     private readonly NotificationDispatcher _dispatcher;
     private readonly AdminLiveClients _adminHub;
     private readonly ConcurrentDictionary<StateKey, State> _states = new();
     private readonly Lock _evalLock = new();
 
     public AlertEngine(IDbContextFactory<SnmDbContext> dbFactory, SettingsService settings, NotificationDispatcher dispatcher, AdminLiveClients adminHub,
-        NodeRegistry registry, ILogger<AlertEngine> logger) : base(logger, registry)
+        NodeRegistry registry, ILogger<AlertEngine> logger, ProbeService? probes = null) : base(logger, registry)
     {
         _dbFactory = dbFactory;
         _settings = settings;
+        _probes = probes ?? new ProbeService(settings, registry);
         _dispatcher = dispatcher;
         _adminHub = adminHub;
     }
@@ -120,6 +123,8 @@ public sealed class AlertEngine : SnmBackgroundService
             await EvaluateAsync(node, AlertRule.TrafficExceeded, subject, pct >= 100, pct, 100, new RuleSpec(1, 1, AlertSeverity.Critical), now, extra, ct);
         }
 
+        await EvaluateProbeAlarmsAsync(node, now, ct);
+
         // 6. Disk (optional)
         if (s.DiskEnabled && node.Live is { } live && node.Status == NodeStatus.Online)
         {
@@ -134,6 +139,65 @@ public sealed class AlertEngine : SnmBackgroundService
                 await EvaluateAsync(node, AlertRule.DiskHigh, disks[i].Mount, cond, used, diskPct, new RuleSpec(3, 3, AlertSeverity.Warning), now, null, ct);
             }
         }
+    }
+
+    internal async Task EvaluateProbeAlarmsAsync(NodeRuntime node, DateTime now, CancellationToken ct)
+    {
+        var cfg = _settings.Snapshot;
+        var routes = _probes.Targets.Where(t => cfg.ProbeEnabled && t.Enabled &&
+            (t.AllNodes || t.NodeIds.Contains(node.Id))).ToArray();
+        // Retire removed/reconfigured definitions silently, not as network recoveries.
+        foreach (var (key, old) in _states.Where(x => x.Key.NodeId == node.Id &&
+            x.Key.Rule == AlertRule.ProbeFailure && x.Value.Phase != 0))
+        {
+            if (!routes.Any(t => t.Revision == key.Subject))
+            {
+                if (old.Phase == 2) await ResolveAsync(node, key.Rule, old, now, true, null, ct);
+                else ResetProbeCounts(old);
+            }
+        }
+        if (node.Meta.IsInMaintenance(now)) return;
+        var ms = LiveSnapshotBuilder.UnixMs(now);
+        foreach (var t in routes)
+        {
+            var st = GetState(node.Id, AlertRule.ProbeFailure, t.Revision);
+            var maintenance = node.Meta.MaintenanceStartedAtUtc;
+            if (st.ProbeEpoch != cfg.ProbeEpoch || st.ObservedMaintenanceStart != maintenance)
+            {
+                ResetProbeCounts(st);
+                st.ProbeTs = st.ProbeSeq = 0;
+                st.ProbeEpoch = cfg.ProbeEpoch;
+                st.ObservedMaintenanceStart = maintenance;
+            }
+            (long Seq, long Ts, byte Status)[] points;
+            lock (node.Sync)
+            {
+                if (!node.ProbeSamples.TryGetValue(t.Revision, out var w) || w.AlarmEpoch != cfg.ProbeEpoch ||
+                    w.AlarmMaintenanceStart != maintenance || w.End <= st.ProbeSeq) continue;
+                points = w.AlarmPoints.Where(p => p.Seq > st.ProbeSeq).ToArray();
+            }
+            var gap = t.IntervalSec * 3000L;
+            foreach (var p in points)
+            {
+                if (_settings.Snapshot.ProbeEpoch != cfg.ProbeEpoch || node.Meta.MaintenanceStartedAtUtc != maintenance ||
+                    node.Meta.IsInMaintenance(now)) break;
+                if (p.Seq != st.ProbeSeq + 1 || p.Ts - st.ProbeTs > gap || ms - p.Ts > gap || p.Status == 3)
+                    ResetProbeCounts(st);
+                if (ms - p.Ts <= gap && p.Status != 3)
+                    await EvaluateAsync(node, AlertRule.ProbeFailure, t.Revision, p.Status != 0,
+                        p.Status == 0 ? 0 : st.Phase == 2 ? 3 : st.Consecutive + 1, 3,
+                        new RuleSpec(3, 2, AlertSeverity.Warning), now, t.Name, ct);
+                st.ProbeSeq = p.Seq;
+                st.ProbeTs = p.Ts;
+            }
+        }
+    }
+
+    private static void ResetProbeCounts(State st)
+    {
+        if (st.Phase == 1) st.Phase = 0;
+        st.Consecutive = st.ResolveCount = 0;
+        st.Dirty = true;
     }
 
     private State GetState(int nodeId, int rule, string subject) => _states.GetOrAdd(new StateKey(nodeId, rule, subject), _ => new State());

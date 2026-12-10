@@ -7,6 +7,10 @@
   <Folder Name="/tests/">
     <Project Path="tests/SNM.Contracts.Tests/SNM.Contracts.Tests.csproj" />
     <Project Path="tests/SNM.Agent.Tests/SNM.Agent.Tests.csproj" />
+    <Project Path="tests/SNM.LoadBench.Tests/SNM.LoadBench.Tests.csproj" />
     <Project Path="tests/SNM.Master.Tests/SNM.Master.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/SNM.LoadBench/SNM.LoadBench.csproj" />
   </Folder>
 </Solution>

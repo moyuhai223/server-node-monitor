@@ -96,23 +96,101 @@ public sealed class ProbeService(SettingsService settings, NodeRegistry registry
             if (!node.Meta.Enabled || !node.Registered || !node.Connected || node.ConnectionId != connectionId) return false;
             var target = Targets.FirstOrDefault(t => t.Id == result.Id && t.Revision == result.Revision && t.Enabled && AppliesTo(t, node));
             if (target is null || result.Status > 3 || (result.Status == 0 && (result.Microseconds < 0 || result.Microseconds > target.TimeoutMs * 1000))) return false;
-            if (!node.ProbeSamples.TryGetValue(target.Revision, out var samples)) node.ProbeSamples[target.Revision] = samples = new Queue<PublicProbePointDto>();
+            var window = Window(node, target);
+            var samples = window.Points;
             var ts = LiveSnapshotBuilder.UnixMs(now);
             if (samples.Count > 0 && ts - samples.Last().Ts < target.IntervalSec * 800L) return false;
             samples.Enqueue(new PublicProbePointDto { Ts = ts, State = result.Status, DurationUs = result.Status == 0 ? result.Microseconds : -1 });
             while (samples.Count > 60) samples.Dequeue();
+            var hour = ts / 3600000 * 3600;
+            var key = (hour, target.Revision);
+            if (!node.PendingProbeHours.TryGetValue(key, out var bucket))
+                node.PendingProbeHours[key] = bucket = new() { NodeId = node.Id, TargetId = target.Id,
+                    Hour = hour, Revision = target.Revision, Kind = target.Kind };
+            bucket.Name = target.Name;
+            switch (result.Status)
+            {
+                case 0: bucket.Success++; bucket.TotalUs += result.Microseconds; break;
+                case 1: bucket.Timeout++; break;
+                case 2: bucket.Error++; break;
+                case 3: bucket.Unsupported++; break;
+            }
+            window.End++;
+            var alarm = settings.Snapshot;
+            if (window.AlarmEpoch != alarm.ProbeEpoch || window.AlarmMaintenanceStart != node.Meta.MaintenanceStartedAtUtc)
+            {
+                window.AlarmPoints.Clear();
+                window.AlarmEpoch = alarm.ProbeEpoch;
+                window.AlarmMaintenanceStart = node.Meta.MaintenanceStartedAtUtc;
+            }
+            if (alarm.ProbeEnabled && !node.Meta.IsInMaintenance(now))
+            {
+                window.AlarmPoints.Enqueue((window.End, ts, result.Status));
+                if (window.AlarmPoints.Count > 60) window.AlarmPoints.Dequeue();
+            }
             node.ProbesDirty = true;
             return true;
         }
     }
 
+    // All window operations are guarded by node.Sync. Stream IDs are local to the
+    // node/process and independent of private revisions and target addresses.
+    private static NodeRuntime.ProbeWindow Window(NodeRuntime node, ProbeTarget target)
+    {
+        if (!node.ProbeSamples.TryGetValue(target.Revision, out var w))
+            node.ProbeSamples[target.Revision] = w = new(++node.NextProbeStream);
+        return w;
+    }
+
+    private static PublicProbeDto Describe(NodeRuntime node, ProbeTarget target)
+    {
+        var w = Window(node, target);
+        return new() { Id = target.Id, Name = target.Name, Kind = target.Kind, IntervalSec = target.IntervalSec,
+            Stream = w.Stream, End = w.End, Points = w.Points.ToArray() };
+    }
+
     public PublicProbeDto[] Snapshot(NodeRuntime node)
     {
-        lock (node.Sync) return Targets.Where(t => node.Meta.Enabled && t.Enabled && AppliesTo(t, node)).Select(t => new PublicProbeDto
+        lock (node.Sync) return Targets.Where(t => node.Meta.Enabled && t.Enabled && AppliesTo(t, node))
+            .Select(t => Describe(node, t)).ToArray();
+    }
+
+    public PublicProbeDto? PublicWindow(NodeRuntime node, int targetId)
+    {
+        lock (node.Sync)
         {
-            Id = t.Id, Name = t.Name, Kind = t.Kind, IntervalSec = t.IntervalSec,
-            Points = node.ProbeSamples.TryGetValue(t.Revision, out var samples) ? samples.ToArray() : [],
-        }).ToArray();
+            if (!node.Meta.Enabled || !node.Meta.PublicVisible) return null;
+            var t = Targets.FirstOrDefault(t => t.Id == targetId && t.Enabled && AppliesTo(t, node));
+            return t is null ? null : Describe(node, t);
+        }
+    }
+
+    public PublicProbeBatchDto? Pending(NodeRuntime node)
+    {
+        lock (node.Sync)
+        {
+            if (!node.ProbesDirty) return null;
+            var updates = new List<PublicProbeUpdateDto>();
+            foreach (var target in Targets)
+            {
+                if (!target.Enabled || !AppliesTo(target, node) || !node.ProbeSamples.TryGetValue(target.Revision, out var w) || w.End == w.Sent) continue;
+                var count = (int)Math.Min(w.End - w.Sent, w.Points.Count);
+                updates.Add(new() { Id = target.Id, Stream = w.Stream, End = w.End, Points = w.Points.TakeLast(count).ToArray() });
+            }
+            if (updates.Count == 0) { node.ProbesDirty = false; return null; }
+            return new() { Id = node.Id, Updates = updates.ToArray() };
+        }
+    }
+
+    public void Complete(NodeRuntime node, PublicProbeBatchDto report)
+    {
+        lock (node.Sync)
+        {
+            foreach (var u in report.Updates)
+                foreach (var w in node.ProbeSamples.Values)
+                    if (w.Stream == u.Stream) w.Sent = Math.Max(w.Sent, u.End);
+            node.ProbesDirty = node.ProbeSamples.Values.Any(w => w.End > w.Sent);
+        }
     }
 
     private static bool AppliesTo(ProbeTarget target, NodeRuntime node) => target.AllNodes || target.NodeIds.Contains(node.Id);

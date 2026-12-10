@@ -803,6 +803,49 @@ namespace SNM.Master.Data.Migrations
                     b.ToTable("NotificationOutbox", (string)null);
                 });
 
+            modelBuilder.Entity("SNM.Master.Data.Entities.ProbeHour", b =>
+                {
+                    b.Property<int>("NodeId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Hour")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("TargetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Revision")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Error")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Success")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Timeout")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("TotalUs")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Unsupported")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("NodeId", "Hour", "TargetId", "Revision");
+
+                    b.HasIndex("Hour");
+
+                    b.ToTable("ProbeHours", (string)null);
+                });
+
             modelBuilder.Entity("SNM.Master.Data.Entities.RefreshToken", b =>
                 {
                     b.Property<long>("Id")
@@ -1017,6 +1060,15 @@ namespace SNM.Master.Data.Migrations
                         .WithMany()
                         .HasForeignKey("EventId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("SNM.Master.Data.Entities.ProbeHour", b =>
+                {
+                    b.HasOne("SNM.Master.Data.Entities.Node", null)
+                        .WithMany()
+                        .HasForeignKey("NodeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SNM.Master.Data.Entities.RefreshToken", b =>

@@ -32,7 +32,7 @@ node scripts/nodeget-browser.cjs
 
 ## 后续批次（未实现）
 
-- 多访客/Agent 的端到端负载基线和运行时耗时指标。
+- 本机多Agent/访客负载基线已在第三批实现，见 [LOAD_TESTING.md](LOAD_TESTING.md)；公网/TLS/反代实测与生产运行时耗时指标仍待补充。
 - 线路探测增量协议、长期历史、线路告警。
 - 硬件公开字段独立开关（维护模式已在第二批实现，见 [MAINTENANCE.md](MAINTENANCE.md)）。
 - 定时备份与恢复 UI、主题历史版本回退。

@@ -139,6 +139,8 @@ public sealed class PublicHub(LiveSnapshotBuilder builder, SNM.Master.Api.Endpoi
         return Task.CompletedTask;
     }
 
+    public PublicProbeDto? GetProbeWindow(int nodeId, int targetId) => builder.PublicProbeWindow(nodeId, targetId);
+
     [HubMethodName(PublicHubMethods.GetSnapshot)]
     public PublicSnapshotDto GetSnapshot() => builder.PublicSnapshot(DateTime.UtcNow);
 }

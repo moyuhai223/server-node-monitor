@@ -37,6 +37,8 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
         using var writeLease = await writeLock.AcquireAsync(ct);
         var currentBucket = UnixSeconds(now) / 60 * 60;
         var rows = new List<Metric1m>();
+        var probeHours = new List<ProbeHour>();
+        var firstHour = ProbeHour.FirstHour(UnixSeconds(now), 30);
         var work = new List<NodeRuntime>();
         var acknowledgements = new List<(NodeRuntime Node, ClosedPeriod[] Closed, (DateOnly, long, long)[] Days)>();
 
@@ -45,6 +47,9 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
             while (node.FlushQueue.TryDequeue(out var row)) rows.Add(row);
             lock (node.Sync)
             {
+                foreach (var h in node.PendingProbeHours.Values)
+                    if (h.Hour >= firstHour) probeHours.Add(h);
+                node.PendingProbeHours.Clear();
                 if (node.Acc is { Samples: > 0 } acc && (includeOpenBuckets || acc.BucketTs < currentBucket))
                 {
                     rows.Add(acc.ToRow(node.Id));
@@ -54,13 +59,14 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
             }
         }
 
-        if (rows.Count == 0 && work.Count == 0) return;
+        if (rows.Count == 0 && work.Count == 0 && probeHours.Count == 0) return;
 
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+            foreach (var chunk in probeHours.Chunk(64)) await UpsertProbeHoursAsync(db, chunk, ct);
             foreach (var row in rows) await UpsertMetricAsync(db, row, ct);
 
             // Read only current/pending dates, in bounded ID batches. Keep a key set so a rollover
@@ -152,6 +158,16 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
         }
         catch (Exception ex)
         {
+            foreach (var h in probeHours)
+            {
+                if (Registry.Get(h.NodeId) is not { } node) continue;
+                lock (node.Sync)
+                {
+                    var key = (h.Hour, h.Revision);
+                    if (node.PendingProbeHours.TryGetValue(key, out var newer)) newer.MergeCounts(h);
+                    else node.PendingProbeHours[key] = h;
+                }
+            }
             // Put the metric rows back so the next tick retries them; traffic/state dirty flags are re-raised.
             foreach (var row in rows) Registry.Get(row.NodeId)?.FlushQueue.Enqueue(row);
             foreach (var node in work)
@@ -163,6 +179,25 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
             if (_consecutiveFailures >= 3) Logger.LogError(ex, "Minute flush failed {Count} times in a row", _consecutiveFailures);
             else Logger.LogWarning(ex, "Minute flush failed; will retry");
         }
+    }
+
+    private static Task UpsertProbeHoursAsync(SnmDbContext db, ProbeHour[] rows, CancellationToken ct)
+    {
+        // Only parameter positions are generated here. Names and all other values are bound parameters.
+        var args = new List<object>(rows.Length * 11);
+        var values = new List<string>(rows.Length);
+        foreach (var h in rows)
+        {
+            values.Add("(" + string.Join(",", Enumerable.Range(args.Count, 11).Select(i => "{" + i + "}")) + ")");
+            args.AddRange([h.NodeId, h.Hour, h.TargetId, h.Revision, h.Name, h.Kind, h.Success, h.Timeout, h.Error, h.Unsupported, h.TotalUs]);
+        }
+        var sql = "INSERT INTO ProbeHours (NodeId,Hour,TargetId,Revision,Name,Kind,Success,Timeout,Error,Unsupported,TotalUs) VALUES "
+            + string.Join(",", values) + """
+             ON CONFLICT(NodeId,Hour,TargetId,Revision) DO UPDATE SET Name=excluded.Name,
+             Success=Success+excluded.Success, Timeout=Timeout+excluded.Timeout, Error=Error+excluded.Error,
+             Unsupported=Unsupported+excluded.Unsupported, TotalUs=TotalUs+excluded.TotalUs
+            """;
+        return db.Database.ExecuteSqlRawAsync(sql, args, ct);
     }
 
     private static Task UpsertMetricAsync(SnmDbContext db, Metric1m r, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""

@@ -56,6 +56,7 @@
         </n-form>
       </n-card>
     </n-spin>
+    <ProbeHistory :nodes="nodes" />
     <n-text depth="3">
       每条线路保留最近 60 次实时结果；停用、删除或修改探测定义会清空对应窗口。探测使用节点直连网络，上报代理不参与测量。
     </n-text>
@@ -64,6 +65,9 @@
 
 <script setup>
 import { request } from '@/utils'
+import ProbeHistory from './ProbeHistory.vue'
+
+const nodes = ref([])
 
 const targets = ref([])
 const loading = ref(true)
@@ -72,6 +76,7 @@ async function load() {
   loading.value = true
   try {
     const { data } = await request.get('/settings/probes')
+    nodes.value = data.nodes.map(n => ({ label: n.name, value: n.id }))
     targets.value = data.targets.map(t => ({ ...t, allNodes: true, nodeIds: [] }))
   }
   finally { loading.value = false }

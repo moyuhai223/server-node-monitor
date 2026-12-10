@@ -123,7 +123,7 @@ function regionHtml(n, site) {
   // Older SDKs may carry a label but no icon key. Never use agent text as a URL.
   const legacyKey = (n.os || '').toLowerCase().split(/[ \/]/, 1)[0];
   const key = osIcons.has(n.osIcon) ? n.osIcon : osIcons.has(legacyKey) ? legacyKey : 'system';
-  const label = site.showSpecs && n.os ? `<span class="os-badge" role="img" aria-label="操作系统：${esc(n.os)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="os-icons.svg#${key}"/></svg></span>` : '';
+  const label = (site.showOs ?? site.showSpecs) && n.os ? `<span class="os-badge" role="img" aria-label="操作系统：${esc(n.os)}"><svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="os-icons.svg#${key}"/></svg></span>` : '';
   return `<span class="node-region"><span class="flag" title="${esc(fmt.country(n.cc))}">${fmt.flag(n.cc)}</span>${label}</span>`;
 }
 
@@ -166,7 +166,7 @@ function hideOsTip() { tipId = null; osTip.hidden = true; osTip.textContent = ''
 function positionOsTip() {
   if (!tipId) return;
   const badge = listRoot().querySelector(`[data-id="${tipId}"] .os-badge`);
-  if (!badge || listRoot().closest('[inert]') || !client.state.site.showSpecs) return hideOsTip();
+  if (!badge || listRoot().closest('[inert]') || !(client.state.site.showOs ?? client.state.site.showSpecs)) return hideOsTip();
   const box = badge.getBoundingClientRect();
   if (!box.width || box.bottom < 0 || box.top > innerHeight) return hideOsTip();
   osTip.textContent = badge.getAttribute('aria-label'); osTip.hidden = false;
@@ -332,7 +332,7 @@ function renderDetail() {
     stat('磁盘', pctText(l.diskPct), (site.showSpecs ? diskText(n, l) : '')),
     stat('下行 / 上行', `${fmt.bps(l.rx)} / ${fmt.bps(l.tx)}`),
     site.showTraffic ? stat('本月流量', fmt.bytes(l.tUsed), n.tLimit > 0 ? `限额 ${fmt.bytes(n.tLimit)} · ${(l.trafficPct || 0).toFixed(1)}%` : '不限') : '',
-    site.showSpecs && n.os ? stat('操作系统', n.os) : '',
+    (site.showOs ?? site.showSpecs) && n.os ? stat('操作系统', n.os) : '',
     stat('地区', `${fmt.flag(n.cc)} ${fmt.country(n.cc) || '—'}`),
   ].join('');
   $('d-cpu-now').textContent = pctText(l.cpuPct);

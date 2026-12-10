@@ -19,6 +19,9 @@ public sealed class SettingsSnapshot
     public string PublicBaseUrl = "";
     public string TimeZoneId = "UTC";
     public TimeZoneInfo TimeZone = TimeZoneInfo.Utc;
+    public bool ShowOs = true;
+    public bool ShowCountry = true;
+    public bool ShowProbes = true;
     public bool ShowSpecs = true;
     public bool ShowTraffic = true;
     public string Theme = "default";
@@ -37,6 +40,8 @@ public sealed class SettingsSnapshot
     public int ExpiryCheckHour = 9;
     public int CooldownMin = 30;
     public int RepeatMin;
+    public bool ProbeEnabled;
+    public long ProbeEpoch;
     public bool DiskEnabled;
     public int DiskPct = 90;
     public string BaseCurrency = "CNY";
@@ -117,6 +122,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
         ["site.publicSubtitle"] = new("\"\"", Str(0, 128)),
         ["site.publicBaseUrl"] = new("\"\"", HttpUrlOrEmpty),
         ["site.timeZone"] = new("\"UTC\"", TimeZoneId),
+        ["public.showOs"] = new("true", Bool),
+        ["public.showCountry"] = new("true", Bool),
+        ["public.showProbes"] = new("true", Bool),
         ["public.showSpecs"] = new("true", Bool),
         ["public.showTraffic"] = new("true", Bool),
         ["site.theme"] = new("\"default\"", Str(2, 32)),
@@ -135,6 +143,7 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
         ["alert.expiryCheckHour"] = new("9", Int(0, 23)),
         ["alert.cooldownMin"] = new("30", Int(30, 60)),
         ["alert.repeatMin"] = new("0", IntZeroOr(30, 1440)),
+        ["alert.probeEnabled"] = new("false", Bool),
         ["alert.diskEnabled"] = new("false", Bool),
         ["alert.diskPct"] = new("90", Int(50, 100)),
         ["alert.lastExpiryCheckDate"] = new("\"\"", Any, ReadOnly: true),
@@ -184,6 +193,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
                 continue;
             }
             var value = def.Default;
+            // One-time seed only: never reveal an OS that the previous version hid.
+            if (key == "public.showOs" && rows.TryGetValue("public.showSpecs", out var priorSpecs))
+                value = TryParse(priorSpecs.Value, out var specs) && specs.ValueKind == JsonValueKind.True ? "true" : "false";
             if (key == "site.timeZone") value = JsonSerializer.Serialize(DefaultTimeZoneId(opts.TimeZone));
             if (key == "site.publicBaseUrl" && !string.IsNullOrWhiteSpace(opts.PublicBaseUrl)) value = JsonSerializer.Serialize(opts.PublicBaseUrl.TrimEnd('/'));
             if (key == JwtSecretKey) value = JsonSerializer.Serialize(Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)));
@@ -324,6 +336,9 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
             PublicSubtitle = GetString("site.publicSubtitle"),
             PublicBaseUrl = GetString("site.publicBaseUrl").TrimEnd('/'),
             TimeZoneId = GetString("site.timeZone"),
+            ShowOs = GetBool("public.showOs"),
+            ShowCountry = GetBool("public.showCountry"),
+            ShowProbes = GetBool("public.showProbes"),
             ShowSpecs = GetBool("public.showSpecs"),
             ShowTraffic = GetBool("public.showTraffic"),
             Theme = GetString("site.theme"),
@@ -342,6 +357,8 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
             ExpiryCheckHour = GetInt("alert.expiryCheckHour"),
             CooldownMin = GetInt("alert.cooldownMin"),
             RepeatMin = GetInt("alert.repeatMin"),
+            ProbeEnabled = GetBool("alert.probeEnabled"),
+            ProbeEpoch = _snapshot.ProbeEpoch + (GetBool("alert.probeEnabled") != _snapshot.ProbeEnabled ? 1 : 0),
             DiskEnabled = GetBool("alert.diskEnabled"),
             DiskPct = GetInt("alert.diskPct"),
             BaseCurrency = GetString("finance.baseCurrency"),

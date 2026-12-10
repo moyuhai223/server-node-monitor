@@ -15,7 +15,8 @@ public static class AlertTexts
         AlertRule.TrafficWarn => "流量预警",
         AlertRule.TrafficExceeded => "流量超限",
         AlertRule.Expiry => "即将到期",
-        AlertRule.DiskHigh => "磁盘告急",
+        AlertRule.ProbeFailure => "探测失败",
+            AlertRule.DiskHigh => "磁盘告急",
         _ => "告警",
     };
 
@@ -33,7 +34,8 @@ public static class AlertTexts
         AlertRule.TrafficWarn => "traffic_warn",
         AlertRule.TrafficExceeded => "traffic_exceeded",
         AlertRule.Expiry => "expiry",
-        AlertRule.DiskHigh => "disk_high",
+        AlertRule.ProbeFailure => "probe_failure",
+            AlertRule.DiskHigh => "disk_high",
         _ => "unknown",
     };
 
@@ -77,6 +79,7 @@ public static class AlertTexts
             AlertRule.Expiry => value < 0
                 ? ($"[已过期] {name}", $"已于 {node.ExpiresAt:yyyy-MM-dd} 到期,过期 {-(int)value} 天{FinanceSuffix(node)}")
                 : ($"[即将到期] {name}", $"将于 {node.ExpiresAt:yyyy-MM-dd} 到期,剩余 {(int)value} 天{FinanceSuffix(node)}"),
+            AlertRule.ProbeFailure => ($"[探测失败] {name}", $"线路 {extra} 连续至少 3 次超时或报错"),
             AlertRule.DiskHigh => ($"[磁盘告急] {name}",
                 $"挂载点 {subject} 已用 {value:F1}%,阈值 {threshold:F0}%"),
             _ => ($"[告警] {name}", $"值 {value},阈值 {threshold}"),
@@ -105,6 +108,7 @@ public static class AlertTexts
             AlertRule.CpuHigh => ($"[恢复] {name}", $"CPU 负载已回落,高负载持续 {dur}"),
             AlertRule.TrafficWarn or AlertRule.TrafficExceeded => ($"[恢复] {name}", $"流量比例已回落至阈值以下{(extra is null ? "" : "(" + extra + ")")}"),
             AlertRule.Expiry => ($"[已续费] {name}", $"到期日已更新为 {node.ExpiresAt:yyyy-MM-dd}"),
+            AlertRule.ProbeFailure => ($"[恢复] {name}", $"线路 {extra} 已连续成功 2 次，告警持续 {dur}"),
             AlertRule.DiskHigh => ($"[恢复] {name}", $"磁盘空间已回落,告急持续 {dur}"),
             _ => ($"[恢复] {name}", $"告警已恢复,持续 {dur}"),
         };

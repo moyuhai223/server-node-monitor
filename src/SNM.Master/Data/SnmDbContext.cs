@@ -6,6 +6,7 @@ namespace SNM.Master.Data;
 public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbContext(options)
 {
     public DbSet<Node> Nodes => Set<Node>();
+    public DbSet<ProbeHour> ProbeHours => Set<ProbeHour>();
     public DbSet<NodeIp> NodeIps => Set<NodeIp>();
     public DbSet<InstallToken> InstallTokens => Set<InstallToken>();
     public DbSet<Metric1m> Metrics1m => Set<Metric1m>();
@@ -32,6 +33,14 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
             e.HasIndex(x => x.AgentKey).IsUnique().HasDatabaseName("UX_Nodes_AgentKey");
             e.HasIndex(x => x.SortOrder).HasDatabaseName("IX_Nodes_SortOrder");
             e.Property(x => x.Price).HasColumnType("TEXT");
+        });
+
+        b.Entity<ProbeHour>(e =>
+        {
+            e.ToTable("ProbeHours");
+            e.HasKey(x => new { x.NodeId, x.Hour, x.TargetId, x.Revision });
+            e.HasIndex(x => x.Hour);
+            e.HasOne<Node>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<NodeIp>(e =>

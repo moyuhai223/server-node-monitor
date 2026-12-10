@@ -91,6 +91,7 @@ public static class AlertRule
     public const byte TrafficExceeded = 4;
     public const byte Expiry = 5;
     public const byte DiskHigh = 6;
+    public const byte ProbeFailure = 7;
 }
 
 public static class AlertEventStatus

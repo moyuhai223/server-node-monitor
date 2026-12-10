@@ -129,12 +129,13 @@ function pushPoint(hist, live, max) {
 // ---------------------------------------------------------------- client
 export const STATUS = { UNKNOWN: 0, ONLINE: 1, OFFLINE: 2 };
 
+const probePoint = v => ({ ts: num(v.ts), state: num(v.state), us: num(v.us) });
 function normalizeProbes(probes) {
   return (probes || []).map(p => ({ id: num(p.id), name: p.name || '', kind: num(p.kind), interval: num(p.interval),
-    points: (p.points || []).slice(-60).map(v => ({ ts: num(v.ts), state: num(v.state), us: num(v.us) })) }));
+    stream: num(p.stream), end: num(p.end), points: (p.points || []).slice(-60).map(probePoint) }));
 }
 
-const SITE_DEFAULTS = { title: '节点状态', subtitle: '', showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
+const SITE_DEFAULTS = { title: '节点状态', subtitle: '', showOs: true, showCountry: true, showProbes: true, showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
 
 function normalizeLive(l, meta) {
   const cpu = num(l.cpu), mem = num(l.mem), disk = num(l.disk), tUsed = num(l.tUsed), status = num(l.status);
@@ -195,11 +196,14 @@ export function createClient(options = {}) {
     let parsed = {};
     if (site.opts) { try { parsed = JSON.parse(site.opts) || {}; } catch { parsed = {}; } }
     const next = {
-      title: site.title ?? state.site.title, subtitle: site.subtitle ?? '', showSpecs: site.showSpecs !== false, showTraffic: site.showTraffic !== false,
+      title: site.title ?? state.site.title, subtitle: site.subtitle ?? '', showOs: site.showOs ?? site.showSpecs !== false, showCountry: site.showCountry !== false, showProbes: site.showProbes !== false,
+      showSpecs: site.showSpecs !== false, showTraffic: site.showTraffic !== false,
       offlineSec: num(site.offlineSec) || 30, theme: site.theme || 'default', options: parsed,
     };
-    if (!next.showSpecs && state.site.showSpecs) {
-      for (const node of state.byId.values()) { node.os = ''; node.osIcon = ''; }
+    for (const node of state.byId.values()) {
+      if (!next.showOs) { node.os = ''; node.osIcon = ''; }
+      if (!next.showCountry) node.cc = '';
+      if (!next.showProbes) node.probes = [];
     }
     state.site = next;
     emit('site', next, state);
@@ -210,11 +214,13 @@ export function createClient(options = {}) {
   }
 
   function upsertNode(n) {
-    const meta = normalizeMeta(n, state.site.showSpecs);
+    const meta = normalizeMeta(n, state.site.showOs);
+    if (!state.site.showCountry) meta.cc = '';
     const existing = state.byId.get(meta.id);
     const node = existing || { ...meta, live: normalizeLive({}, meta), hist: emptyHist() };
     Object.assign(node, meta);
-    if (n.probes) node.probes = normalizeProbes(n.probes);
+    if (!state.site.showProbes) node.probes = [];
+    else if (n.probes) node.probes = normalizeProbes(n.probes);
     else node.probes ||= [];
     if (n.live) node.live = normalizeLive(n.live, node);
     if (n.hist) {
@@ -225,7 +231,14 @@ export function createClient(options = {}) {
     return node;
   }
 
+  let snapshotGeneration = 0;
+  async function pullSnapshot(conn) {
+    const generation = snapshotGeneration;
+    const snapshot = await conn.invoke('GetSnapshot');
+    if (!stopped && generation === snapshotGeneration) applySnapshot(snapshot);
+  }
   function applySnapshot(snapshot) {
+    snapshotGeneration++;
     applySite(snapshot.site);
     const seen = new Set();
     for (const n of snapshot.nodes || []) seen.add(upsertNode(n).id);
@@ -272,15 +285,48 @@ export function createClient(options = {}) {
     c.on('snapshot', (s) => { applySnapshot(s); setConnection('connected'); });
     c.on('batch', applyBatch);
     c.on('nodes', applyNodes);
-    c.on('probes', report => {
+    // Snapshot/nodes replace route objects. A late repair must not resurrect
+    // a deleted route or overwrite a newer snapshot after reconnect.
+    const repairs = new WeakMap();
+    function delta(node, u) {
+      const route = node.probes.find(p => p.id === num(u.id));
+      if (!route || !u.points?.length) return;
+      const stream = num(u.stream), end = num(u.end), first = end - u.points.length + 1;
+      if (stream < route.stream || (stream === route.stream && end <= route.end)) return;
+      const pending = repairs.get(route);
+      if (pending) { pending.latest = u; return; }
+      if (stream === route.stream && (first <= route.end + 1 || u.points.length >= 60)) {
+        const suffix = u.points.slice(Math.max(0, route.end - first + 1)).map(probePoint);
+        route.points = [...route.points, ...suffix].slice(-60);
+        route.end = end;
+        emit('probes', state, node.id);
+        return;
+      }
+      const repair = { latest: u };
+      repairs.set(route, repair);
+      c.invoke('GetProbeWindow', node.id, route.id).then(raw => {
+        if (stopped || state.byId.get(node.id) !== node || !node.probes.includes(route)) return;
+        if (!raw) { node.probes = node.probes.filter(p => p !== route); }
+        else {
+          const [fresh] = normalizeProbes([raw]);
+          if (fresh.id !== route.id || fresh.stream < route.stream) return;
+          Object.assign(route, fresh);
+        }
+        emit('probes', state, node.id);
+        repairs.delete(route);
+        // The snapshot may precede updates received while its reply was in flight.
+        if (raw) delta(node, repair.latest);
+      }).catch(() => { /* retry on the next update; reconnect also receives a snapshot */ })
+        .finally(() => { if (repairs.get(route) === repair) repairs.delete(route); });
+    }
+    c.on('probeDelta', report => {
+      if (!state.site.showProbes) return;
       const node = state.byId.get(num(report.id));
-      if (!node) return;
-      node.probes = normalizeProbes(report.probes);
-      emit('probes', state, node.id);
+      if (node) for (const update of report.updates) delta(node, update);
     });
     c.onreconnecting((e) => setConnection('reconnecting', e || null));
     c.onreconnected(async () => {
-      try { applySnapshot(await c.invoke('GetSnapshot')); } catch { /* the server also pushes a snapshot on connect */ }
+      try { await pullSnapshot(c); } catch { /* the server also pushes a snapshot on connect */ }
       setConnection('connected');
     });
     c.onclose((e) => setConnection('disconnected', e || null));
@@ -305,7 +351,7 @@ export function createClient(options = {}) {
     setConnection('idle');
   }
 
-  return { state, start, stop, on, off, fmt, drawSparkline, STATUS, sdkVersion: SDK_VERSION, refresh: async () => { if (connection) applySnapshot(await connection.invoke('GetSnapshot')); } };
+  return { state, start, stop, on, off, fmt, drawSparkline, STATUS, sdkVersion: SDK_VERSION, refresh: async () => { if (connection) await pullSnapshot(connection); } };
 }
 
 export const SNM = { SDK_VERSION, STATUS, HISTORY_POINTS, createClient, fmt, drawSparkline, num };

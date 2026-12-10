@@ -52,7 +52,7 @@ public class PublicFieldsContractTests
         node.Meta.Os = raw;
         settings.Snapshot.ShowSpecs = true;
         Assert.Equal(expected, builder.PublicNode(node, false).OsIcon);
-        settings.Snapshot.ShowSpecs = false;
+        settings.Snapshot.ShowOs = false;
         Assert.Empty(builder.PublicNode(node, false).OsIcon);
     }
 
@@ -64,7 +64,8 @@ public class PublicFieldsContractTests
     public void EachSwitchAppliesToSnapshotMetadataAndLiveButNotUtilizationOrAdmin(bool specs, bool traffic)
     {
         var (settings, builder, node) = Scene();
-        settings.Snapshot.ShowSpecs = specs; settings.Snapshot.ShowTraffic = traffic;
+        settings.Snapshot.ShowSpecs = specs; settings.Snapshot.ShowOs = !specs; settings.Snapshot.ShowTraffic = traffic;
+        settings.Snapshot.ShowCountry = traffic; node.Meta.CountryCodeOverride = "SG";
         var snapshot = builder.PublicSnapshot(DateTime.UtcNow);
         Assert.Equal(specs, snapshot.Site.ShowSpecs); Assert.Equal(traffic, snapshot.Site.ShowTraffic);
         var full = Assert.Single(snapshot.Nodes);
@@ -72,8 +73,9 @@ public class PublicFieldsContractTests
         Assert.Null(metadata.Hist);
         foreach (var dto in new[] { full, metadata })
         {
-            Assert.Equal(specs ? "debian" : "", dto.OsIcon);
-            Assert.Equal(specs ? "Debian 12" : "", dto.OsLabel);
+            Assert.Equal(traffic ? "SG" : "", dto.Cc);
+            Assert.Equal(!specs ? "debian" : "", dto.OsIcon);
+            Assert.Equal(!specs ? "Debian 12" : "", dto.OsLabel);
             Assert.Equal(specs ? 8 : 0, dto.Cores);
             Assert.Equal(specs ? 4096u : 0u, dto.MemTotalMb);
             Assert.Equal(specs ? 8000UL : 0UL, dto.DiskTotalMb);

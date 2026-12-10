@@ -23,7 +23,7 @@ public sealed class PublicDtoLeakTests
     [
         [typeof(PublicSnapshotDto)], [typeof(PublicSiteDto)], [typeof(PublicNodeDto)], [typeof(PublicNodeLiveDto)],
         [typeof(PublicHistoryDto)], [typeof(PublicBatchDto)],
-        [typeof(PublicProbeDto)], [typeof(PublicProbePointDto)], [typeof(PublicProbeBatchDto)],
+        [typeof(PublicProbeDto)], [typeof(PublicProbePointDto)], [typeof(PublicProbeBatchDto)], [typeof(PublicProbeUpdateDto)],
     ];
 
     [Theory]
@@ -37,6 +37,12 @@ public sealed class PublicDtoLeakTests
                 Assert.Equal(typeof(string), p.PropertyType);
                 Assert.Equal(p.Name == nameof(PublicNodeDto.OsLabel) ? "os" : "osIcon", p.GetCustomAttribute<KeyAttribute>()?.StringKey);
                 continue; // Only this sanitized projection; raw Os, Kernel, etc. remain forbidden.
+            }
+            if (type == typeof(PublicSiteDto) && p.Name == nameof(PublicSiteDto.ShowOs))
+            {
+                Assert.Equal(typeof(bool), p.PropertyType);
+                Assert.Equal("showOs", p.GetCustomAttribute<KeyAttribute>()?.StringKey);
+                continue;
             }
             if (Allowed.Contains(p.Name)) continue;
             var lower = p.Name.ToLowerInvariant();

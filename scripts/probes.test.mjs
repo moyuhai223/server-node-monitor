@@ -16,7 +16,7 @@ test('probe statistics distinguish no data, unsupported, loss, real zero RTT and
   assert.equal(stats.failurePct, 50); assert.equal(stats.averageMs, 10); assert.equal(stats.samples, 4); assert.equal(stats.stale, true);
 });
 
-test('SDK accepts streamed probe updates, removes deleted targets and handles older snapshots', async () => {
+test('SDK merges sequenced deltas, repairs gaps once and never resurrects deleted routes', async () => {
   const handlers = new Map();
   const connection = { on: (name, fn) => handlers.set(name, fn), onreconnecting() {}, onreconnected() {}, onclose() {}, async start() {}, async stop() {} };
   globalThis.window = {};
@@ -30,14 +30,38 @@ test('SDK accepts streamed probe updates, removes deleted targets and handles ol
   };
   const { createClient } = await asModule('../web/sdk/snm-client.js');
   const client = createClient({ tick: false }); await client.start();
-  handlers.get('snapshot')({ nodes: [{ id: 1, name: 'old agent', live: { status: 1 } }] });
+  const point = i => ({ ts: BigInt(i * 1000), state: 0, us: BigInt(i) });
+  const route = (stream, end) => ({ id: 2, name: 'route', stream, end,
+    points: Array.from({length: Math.min(60, end)}, (_, i) => point(Math.max(1, end - 59) + i)) });
+  const snapshot = (p) => handlers.get('snapshot')({ nodes: [{ id: 1, probes: [p] }] });
+  const send = (stream, end, ...ids) => handlers.get('probeDelta')({ id: 1, updates: [{ id: 2, stream, end, points: ids.map(point) }] });
+  const current = () => client.state.nodes[0].probes[0];
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  let calls = 0, reply;
+  connection.invoke = (method, id, target) => {
+    assert.deepEqual([method, id, target], ['GetProbeWindow', 1, 2]); calls++;
+    return new Promise(resolve => { reply = resolve; });
+  };
+  assert.equal(handlers.has('probes'), false); // no legacy wire path
+  snapshot(route(1, 59));
+  send(1, 61, 59, 60, 61); send(1, 61, 61);
+  assert.deepEqual(current().points.map(p => p.us), Array.from({length:60}, (_, i) => i + 2));
+  send(1, 63, 63); send(1, 64, 64); assert.equal(calls, 1);
+  reply(route(1, 63)); await flush();
+  assert.equal(current().end, 64); assert.equal(current().points[0].us, 5);
+  send(2, 1, 1); reply(route(2, 1)); await flush();
+  send(1, 65, 65); assert.deepEqual(current().points.map(p => p.us), [1]);
+  send(2, 4, 4); handlers.get('nodes')([{ id: 1, probes: [] }]);
+  reply(route(2, 4)); await flush();
   assert.deepEqual(client.state.nodes[0].probes, []);
-  let changes = 0; client.on('probes', () => changes++);
-  handlers.get('probes')({ id: 1, probes: [{ id: 2, kind: 1, interval: 30, points: [{ ts: 1000n, state: 0, us: 12500n }] }] });
-  assert.equal(client.state.nodes[0].probes[0].points[0].us, 12500); assert.equal(changes, 1);
-  handlers.get('nodes')([{ id: 1, probes: [] }]);
+  handlers.get('nodes')([]); send(2, 5, 5);
+  assert.equal(client.state.nodes.length, 0);
+  snapshot(route(3, 1)); send(3, 4, 4); // repair in flight
+  handlers.get('snapshot')({site:{showOs:false,showCountry:false,showProbes:false},nodes:[
+    {id:1, cc:'SG', os:'Debian 12', osIcon:'debian', probes:[route(3, 4)]}]});
+  reply(route(3,4)); await flush(); send(3,5,5);
   assert.deepEqual(client.state.nodes[0].probes, []);
-  handlers.get('nodes')([]); handlers.get('probes')({ id: 1, probes: [] });
-  assert.equal(client.state.nodes.length, 0); assert.equal(changes, 1);
+  assert.equal(client.state.nodes[0].cc, ''); assert.equal(client.state.nodes[0].os, '');
+  assert.equal(client.state.nodes[0].osIcon, '');
   await client.stop(); delete globalThis.window; delete globalThis.signalR;
 });

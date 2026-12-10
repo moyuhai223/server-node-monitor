@@ -35,10 +35,10 @@ async function check(browser, entry) {
       return route.fulfill({ path:path.join(dir, p.slice(mount.length) || 'index.html') });
     });
     await page.goto(origin + entry);
-    const deliver = (showSpecs, os) => page.evaluate(s => window.deliver(s), {
-      site:{ theme:id, showSpecs }, ts:Date.now(), nodes:[{ id:1, name:'Test', cc:'US', os, osIcon:'debian', live:{ status:1 } }],
+    const deliver = (showSpecs, os, showOs) => page.evaluate(s => window.deliver(s), {
+      site:{ theme:id, showSpecs, showOs }, ts:Date.now(), nodes:[{ id:1, name:'Test', cc:'US', os, osIcon:'debian', live:{ status:1 } }],
     });
-    await deliver(true, 'Debian 12');
+    await deliver(false, 'Debian 12', true);
     const icon = page.locator('.os-badge');
     const tooltip = page.getByRole('tooltip');
     await icon.hover();
@@ -55,12 +55,12 @@ async function check(browser, entry) {
     await page.locator('.row-link').click();
     const stats = page.locator('#d-stats');
     assert.match(await stats.innerText(), /Debian 12/);
-    await deliver(false, 'Debian 12');
+    await deliver(true, 'Debian 12', false);
     assert.doesNotMatch(await stats.textContent(), /Debian 12/);
-    await deliver(true, 'Debian 12');
+    await deliver(false, 'Debian 12', true);
     assert.match(await stats.innerText(), /Debian 12/);
     await page.locator('#detail-back').click();
-    await deliver(false, 'Debian 12');
+    await deliver(true, 'Debian 12', false);
     assert.doesNotMatch(await stats.textContent(), /Debian 12/);
     assert.equal(await icon.count(), 0);
     assert.equal(await page.locator('#os-tip').textContent(), '');

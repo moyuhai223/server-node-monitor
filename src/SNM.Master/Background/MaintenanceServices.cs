@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using SNM.Master.Data;
+using SNM.Master.Data.Entities;
 using SNM.Master.Runtime;
 using SNM.Master.Services;
 
@@ -113,7 +114,7 @@ public sealed class RetentionService(IDbContextFactory<SnmDbContext> dbFactory, 
         var s = settings.Snapshot;
         using var _ = await writeLock.AcquireAsync(ct);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var deleted = 0;
+        var deleted = await PruneProbeHoursAsync(db, unix, ct);
         deleted += await DeleteBatchedAsync(db, "Metrics1m", "Ts", unix - Metrics1mHours * 3600L, ct);
         deleted += await DeleteBatchedAsync(db, "Metrics1h", "Ts", unix - Metrics1hDays * 86400L, ct);
         deleted += await DeleteBatchedAsync(db, "Metrics1d", "Ts", unix - Metrics1dDays * 86400L, ct);
@@ -135,6 +136,9 @@ public sealed class RetentionService(IDbContextFactory<SnmDbContext> dbFactory, 
         }
         if (deleted > 0) Logger.LogInformation("Retention removed {Rows} rows", deleted);
     }
+
+    internal static Task<int> PruneProbeHoursAsync(SnmDbContext db, long unix, CancellationToken ct) =>
+        DeleteBatchedAsync(db, "ProbeHours", "Hour", ProbeHour.FirstHour(unix, 30), ct);
 
     private static async Task<int> DeleteBatchedAsync(SnmDbContext db, string table, string column, long cutoff, CancellationToken ct)
     {

@@ -158,3 +158,7 @@ hist = { ts[], cpu[], mem[], rx[], tx[] }   // 最近 60 点(在线时每 2 秒�
 Emerald 的上游原界面保留在独立适配源码 `web/emerald-snm/`，不替换 default、minimal 或 panorama。统一运行 `bash scripts/build-web.sh` 时，以冻结的 pnpm 锁文件构建为 `web/themes/emerald/`；需 Node.js 22 和源码 package.json 指定的 pnpm。CI 和 Docker 使用同一构建步骤，生成产物不提交。
 
 单独构建见 `web/emerald-snm/README.md`；安装包使用 `bash scripts/pack-theme.sh web/themes/emerald`。新增主题不改变当前选择，管理员可在“系统设置 → 大屏主题”自行预览或启用。最近历史、数据可见性及公开字段限制仍以 SDK 为准，地球标记是国家中心点而非 IP 精确位置。
+
+### 全站公开字段
+
+后台「系统设置 → 站点」可分别控制操作系统、国家/地区、探测线路与结果。首次升级将操作系统可见性从原硬件开关复制一次，之后两个开关独立。关闭探测只限制匿名读取，不停止采集或管理员历史查询。关闭开关不能撤回访客已经保存的数据。
