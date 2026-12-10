@@ -459,3 +459,14 @@ VoceChat 示例：URL 填 `/api/bot/send_to_user/用户ID` 对应的完整地址
 - 模型绑定失败(JSON 语法错)→ `400`,`message: "请求体不是合法 JSON"`。
 - JSON 选项:`PropertyNamingPolicy = CamelCase`、`DefaultIgnoreCondition = Never`(字段稳定存在,便于前端)、`NumberHandling = Strict`、`decimal` 以字符串输出(`JsonConverter`)。
 - 所有写接口记录 `Information` 日志:`{Method} {Path} by {User} from {Ip} → {Status}`;`reveal-key`/`rotate-key`/`DELETE` 记录 `Warning`。
+
+## 管理后台：手动备份与主题历史
+
+以下路由均要求管理员身份。
+
+| 方法 | 路径 | 返回或作用 |
+|---|---|---|
+| GET / POST | `/api/system/backups` | 列出快照 / 创建并校验快照（201，含 `id, createdUtc, bytes`；并发或满额为 409） |
+| GET / DELETE | `/api/system/backups/{id}` | 下载单文件数据库（附件、`no-store`）/ 永久删除（204） |
+| GET | `/api/settings/themes/{id}/history` | 按归档时间倒序返回 `revision, version, archivedUtc, bytes` |
+| POST | `/api/settings/themes/{id}/history/{revision}/restore` | 校验并恢复该主题历史包，返回主题信息；未知版本为 404 |

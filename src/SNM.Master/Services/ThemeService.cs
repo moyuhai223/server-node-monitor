@@ -38,7 +38,7 @@ public sealed record ThemeInfo(string Id, string Name, string Version, string? A
 /// Public-dashboard theme registry (docs/THEMES.md): built-in themes ship in wwwroot/themes, user themes are unpacked into
 /// &lt;DataDir&gt;/themes/&lt;id&gt;. The active theme (setting site.theme) is served at "/", every installed theme at "/themes/{id}/".
 /// </summary>
-public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, IHostEnvironment env, SettingsService settings, ILogger<ThemeService> logger)
+public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths paths, IHostEnvironment env, SettingsService settings, ILogger<ThemeService> logger)
 {
     public const string DefaultId = "default";
     public const int SupportedSdk = 1;
@@ -194,6 +194,13 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
     /// <summary>Installs (or replaces) a user theme from a zip package. The manifest may sit at the root or inside a single top-level folder.</summary>
     public async Task<ThemeInfo> InstallAsync(Stream zipStream, CancellationToken ct)
     {
+        await _mutations.WaitAsync(ct);
+        try { return await InstallCoreAsync(zipStream, null, null, ct); }
+        finally { _mutations.Release(); }
+    }
+
+    private async Task<ThemeInfo> InstallCoreAsync(Stream zipStream, string? restoreId, string? revision, CancellationToken ct)
+    {
         var maxBytes = options.Value.Themes.MaxUploadBytes;
         if (!SeparateRoots) throw ApiException.BadRequest("上传目录不能与内置主题目录相同");
         var temp = Path.Combine(UserDir, ".staging", Guid.NewGuid().ToString("N"));
@@ -233,35 +240,41 @@ public sealed class ThemeService(IOptions<SnmOptions> options, DataPaths paths, 
             // Stage and rename on the same volume. Built-in program files are never changed.
             var final = Path.Combine(UserDir, id);
             var previous = Path.Combine(UserDir, ".previous", id);
-            await _mutations.WaitAsync(ct);
+            if (restoreId is not null && id != restoreId) throw ApiException.BadRequest("历史包主题 ID 不匹配");
+            ct.ThrowIfCancellationRequested();
+            lock (_sync)
+            {
+                ReloadCore(); // also recover an interrupted prior rename
+                if (Get(id) is { } old) ArchiveTheme(old, ct);
+                Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
+                if (Directory.Exists(previous)) Directory.Delete(previous, true);
+                if (Directory.Exists(final)) Directory.Move(final, previous);
+                try { Directory.Move(temp, final); ReloadCore(); _loaded = true; }
+                catch { UndoPromotion(final, previous); throw; }
+            }
             try
             {
-                ct.ThrowIfCancellationRequested();
-                lock (_sync)
-                {
-                    ReloadCore(); // also recover an interrupted prior rename
-                    Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
-                    if (Directory.Exists(previous)) Directory.Delete(previous, true);
-                    if (Directory.Exists(final)) Directory.Move(final, previous);
-                    try { Directory.Move(temp, final); ReloadCore(); _loaded = true; }
-                    catch { UndoPromotion(final, previous); throw; }
-                }
-                try
-                {
-                    if (id is "nodeget" or "emerald")
-                        await settings.SwitchThemeIfCurrentAsync(id + "-snm", id, CancellationToken.None);
-                }
-                catch { lock (_sync) UndoPromotion(final, previous); throw; }
-                if (Directory.Exists(previous))
-                {
-                    try { Directory.Delete(previous, true); }
-                    catch (IOException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
-                    catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
-                }
-                logger.LogInformation("Theme {Id} v{Version} installed to {Dir}", id, manifest.Version, final);
-                return Get(id)!;
+                if (restoreId is null && id is ("nodeget" or "emerald"))
+                    await settings.SwitchThemeIfCurrentAsync(id + "-snm", id, CancellationToken.None);
             }
-            finally { _mutations.Release(); }
+            catch { lock (_sync) UndoPromotion(final, previous); throw; }
+            if (Directory.Exists(previous))
+            {
+                try { Directory.Delete(previous, true); }
+                catch (IOException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
+                catch (UnauthorizedAccessException ex) { logger.LogWarning(ex, "Old theme backup retained at {Dir}", previous); }
+            }
+            // Installation is committed. A cleanup error must not report a failed upgrade.
+            try
+            {
+                var history = HistoryDir(id);
+                if (revision is not null) File.Delete(Path.Combine(history, revision + ".zip"));
+                foreach (var stale in Revisions(history).Skip(5)) stale.Delete();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            { logger.LogWarning(e, "Could not prune history for {Id}", id); }
+            logger.LogInformation("Theme {Id} v{Version} installed to {Dir}", id, manifest.Version, final);
+            return Get(id)!;
         }
         catch (JsonException) { throw ApiException.BadRequest("theme.json 不是有效的主题清单"); }
         catch (InvalidDataException ex)

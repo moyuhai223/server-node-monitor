@@ -46,6 +46,15 @@ public static class ThemesEndpoints
             return Results.Created($"/themes/{theme.Id}/", ApiResponse.Ok(theme.ToDto(themes.ActiveId == theme.Id)));
         }).DisableAntiforgery();
 
+        g.MapGet("/{id}/history", async (string id, ThemeService themes, CancellationToken ct) =>
+            Results.Ok(ApiResponse.Ok(await themes.HistoryAsync(id, ct))));
+        g.MapPost("/{id}/history/{revision}/restore", async (string id, string revision, ThemeService themes, HttpContext ctx, ILoggerFactory lf, CancellationToken ct) =>
+        {
+            var t = await themes.RestoreRevisionAsync(id, revision, ct);
+            NodesEndpoints.Audit(lf, ctx, $"restore theme {id} {revision}", warn: true);
+            return Results.Ok(ApiResponse.Ok(t.ToDto(themes.ActiveId == id)));
+        });
+
         g.MapDelete("/{id}", async (string id, HttpContext ctx, ThemeService themes, ILoggerFactory lf, CancellationToken ct) =>
         {
             await themes.DeleteAsync(id, ct);

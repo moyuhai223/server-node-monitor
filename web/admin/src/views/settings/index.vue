@@ -56,6 +56,7 @@
           </n-form>
         </n-tab-pane>
 
+        <n-tab-pane name="backups" tab="数据库备份"><BackupsTab /></n-tab-pane>
         <n-tab-pane name="themes" tab="大屏主题">
           <ThemesTab />
         </n-tab-pane>
@@ -150,6 +151,7 @@ import { CURRENCIES, RULE_NAMES, TIMEZONES } from '@/constants/snm'
 import { useAuthStore, useSystemStore } from '@/store'
 import { formatBytes, formatDateTime, formatDuration } from '@/utils/format'
 import ChannelFormModal from './ChannelFormModal.vue'
+import BackupsTab from './BackupsTab.vue'
 import ThemesTab from './ThemesTab.vue'
 import api from './api'
 

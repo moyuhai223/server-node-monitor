@@ -205,4 +205,52 @@ public class ThemeTests(MasterFactory factory) : IClassFixture<MasterFactory>
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
         (await auth.PatchJsonAsync("/api/settings", new { site = new { theme = "default" } })).EnsureSuccessStatusCode();
     }
+    [Fact]
+    public async Task HistoryKeepsFiveDistinctRevisionsAndRollsBackSameVersionWithoutChangingOptions()
+    {
+        const string id = "history-sample", url = "/api/settings/themes", opts = "{\"accent\":\"red\"}";
+        var history = $"{url}/{id}/history";
+        using var admin = await factory.LoginAsync();
+        using var guest = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(history)).StatusCode);
+        async Task Upload(int n)
+        {
+            using var form = Form(Zip(("theme.json", """{"id":"history-sample","name":"History","version":"1.0.0"}"""), ("index.html", $"<html><body>sample-{n}</body></html>"), ("theme.js", $"asset-{n}")));
+            (await admin.PostAsync(url, form)).EnsureSuccessStatusCode();
+        }
+        await Upload(0);
+        (await admin.PatchJsonAsync("/api/settings", new { site = new { theme = id, themeOptions = opts } })).EnsureSuccessStatusCode();
+        try
+        {
+            for (var i = 1; i <= 7; i++) await Upload(i);
+            var rows = (await MasterFactory.DataAsync(await admin.GetAsync(history))).EnumerateArray().ToArray();
+            Assert.Equal(5, rows.Length);
+            Assert.Equal(5, rows.Select(r => r.GetProperty("revision").GetString()).Distinct().Count());
+            Assert.All(rows, r => Assert.Equal("1.0.0", r.GetProperty("version").GetString()));
+            var rev = rows[0].GetProperty("revision").GetString();
+            var restore = $"{history}/{rev}/restore";
+            Assert.Equal(HttpStatusCode.Unauthorized, (await guest.PostAsync(restore, null)).StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await admin.PostAsync($"{history}/unknown/restore", null)).StatusCode);
+            var asset = $"/themes/{id}/theme.js";
+            using var old = await guest.GetAsync(asset);
+            Assert.Contains("asset-7", await old.Content.ReadAsStringAsync());
+            (await admin.PostAsync(restore, null)).EnsureSuccessStatusCode();
+            using var req = new HttpRequestMessage(HttpMethod.Get, asset);
+            req.Headers.IfNoneMatch.Add(old.Headers.ETag!);
+            using var fresh = await guest.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+            Assert.Contains("asset-6", await fresh.Content.ReadAsStringAsync());
+            Assert.NotEqual(old.Headers.ETag, fresh.Headers.ETag);
+            Assert.Contains("sample-6", await guest.GetStringAsync("/"));
+            Assert.Equal(opts, factory.Services.GetRequiredService<SettingsService>().Snapshot.ThemeOptions);
+            var after = (await MasterFactory.DataAsync(await admin.GetAsync(history))).EnumerateArray().ToArray();
+            Assert.Equal(5, after.Length);
+            Assert.DoesNotContain(after, r => r.GetProperty("revision").GetString() == rev);
+            var redo = after[0].GetProperty("revision").GetString();
+            (await admin.PostAsync($"{history}/{redo}/restore", null)).EnsureSuccessStatusCode();
+            Assert.Contains("sample-7", await guest.GetStringAsync("/"));
+        }
+        finally { await admin.DeleteAsync($"{url}/{id}"); }
+    }
+
 }

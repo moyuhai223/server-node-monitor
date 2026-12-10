@@ -674,6 +674,7 @@ SNM_GEOIP_DATASET=server-country
 
 ### 7.1 备份
 
+- **管理后台**：在「系统设置 → 数据库备份」创建一致性快照、下载或删除。快照包含创建时已提交的 WAL 数据，独立通过 `PRAGMA quick_check` 才加入列表。手动备份存放在 `<DataDir>/backups/manual/`，限 10 份；满额时拒绝新建，不自动删除。含节点与渠道等私密信息，下载后请加密保管。它不是整机备份：主题、主题历史、外部密钥和配置文件须另行保存。没有在线还原接口，恢复前应停服并保留当前数据目录副本。
 - **在线一致备份(推荐)**:`sqlite3 /var/lib/snm-master/snm.db ".backup '/var/lib/snm-master/backups/snm-$(date +%F-%H%M).db'"` 或 `sqlite3 snm.db "VACUUM INTO '/var/lib/snm-master/backups/snm-$(date +%F).db'"`(SQLite ≥ 3.27)。两者在 WAL 模式下都能得到一致快照,不需要停服。
 - **文件级备份**:必须先 `systemctl stop snm-master`,再复制 `snm.db`、`snm.db-wal`、`snm.db-shm` 三个文件(或先执行 `sqlite3 snm.db "PRAGMA wal_checkpoint(TRUNCATE);"` 再只复制 `snm.db`)。**只复制运行中的 `snm.db` 会丢失 WAL 中尚未检查点的最近数据,甚至得到不一致文件。**
 - 定时任务示例(每日 03:40,保留 14 份):

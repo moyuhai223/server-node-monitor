@@ -21,9 +21,10 @@
           </div>
           <div class="mt-4 h-36 text-12 opacity-60 line-clamp-2">{{ t.description || '—' }}</div>
           <div class="mt-4 text-11 opacity-40">{{ t.id }}<span v-if="t.author"> · {{ t.author }}</span> · SDK {{ t.sdk }}</div>
-          <div class="mt-10 flex gap-6">
+          <div class="mt-10 flex flex-wrap gap-6">
             <n-button size="small" type="primary" :disabled="t.active" @click="activate(t)">{{ t.active ? '使用中' : '启用' }}</n-button>
             <n-button size="small" tag="a" :href="t.url" target="_blank">预览</n-button>
+            <n-button size="small" @click="historyTheme = t">版本历史</n-button>
             <n-button v-if="!t.builtIn" size="small" type="error" quaternary @click="remove(t)">{{ t.overridesBuiltIn ? '恢复内置版' : '删除' }}</n-button>
           </div>
         </n-card>
@@ -40,6 +41,9 @@
       </n-gi>
     </n-grid>
 
+    <n-modal :show="!!historyTheme" @update:show="v => { if (!v) historyTheme = null }">
+      <ThemeHistory v-if="historyTheme" :key="historyTheme.id" :theme="historyTheme" @close="historyTheme = null" @restored="refreshAfterRestore" />
+    </n-modal>
     <n-card title="主题参数" size="small" class="mt-16 max-w-760">
       <template #header-extra><span class="text-12 opacity-50">JSON 对象,由主题自行解释(默认主题支持 accent / columns / showClock / showFooter)</span></template>
       <n-input v-model:value="optionsText" type="textarea" :autosize="{ minRows: 3, maxRows: 10 }" placeholder='{ "accent": "#2f80ed", "columns": 340 }' class="font-mono" />
@@ -53,6 +57,13 @@
 
 <script setup>
 import { request } from '@/utils'
+import ThemeHistory from './ThemeHistory.vue'
+
+const historyTheme = ref(null)
+async function refreshAfterRestore() {
+  historyTheme.value = null
+  items.value = (await request.get('/settings/themes')).data.items
+}
 
 const items = ref([])
 const active = ref('default')
