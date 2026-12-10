@@ -739,3 +739,5 @@ snm-master restore --file /backup/snapshot.db --data-dir /var/lib/snm-master
 正式恢复前必须有目标 `snm.db`，新主机请先初始化并停服。v1.3.0 Master 与恢复命令使用同一数据目录独占锁；旧版本和外部进程不识别此锁，必须由操作者停掉。只接受与当前迁移链相同或是其前缀的数据库。预检要求目标卷有快照大小 + 两倍原库文件组大小 + 64 MiB 可用；空间可能在预检后变化。保护副本位于 `<DataDir>/.snm-restore-<事务ID>/`，包含原有的 DB、WAL/SHM 或 journal、文件哈希和最终回执。快照切换和回滚临时文件始终在数据卷，原始上传包不变。
 
 首次启动通过迁移、监听和数据库检查后写入 `accepted`。试启动失败会还原旧库，systemd 按原策略重启；非服务模式需重新启动。进程在切换、回滚或试启动途中被杀，会在下次启动前恢复原库。首次试启动前也可停服执行 `snm-master restore --rollback --data-dir /var/lib/snm-master` 取消。已确认的恢复不会因后续普通启动失败被撤销。安全副本含私密数据，不会自动清理；核对业务数据并另行备份后再由管理员归档。不要手动移除待确认恢复标记。
+
+从原始 `v1.3.0` 标签自行构建容器时，将该 Release 附带的 `Dockerfile.v1.3.0` 用作 `docker build -f` 的构建文件（上下文仍为标签源码根目录）。它补拷了编译所需的 `deploy/restore-master.sh`；原始标签与原生包不变。后续主分支已包含该修正。
