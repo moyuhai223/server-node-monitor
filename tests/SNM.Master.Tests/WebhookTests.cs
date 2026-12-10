@@ -101,7 +101,7 @@ public class WebhookTests(MasterFactory factory) : IClassFixture<MasterFactory>
     public async Task DraftTestUsesEditedFormatAndStoredSecretWithoutSavingChanges()
     {
         var capture = new CaptureHandler();
-        await using var app = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        await using var app = factory.WithIsolatedWebHostBuilder(builder => builder.ConfigureServices(services =>
             services.AddSingleton<IHttpClientFactory>(new CaptureFactory(capture))));
         using var client = app.CreateClient();
         var login = await MasterFactory.DataAsync(await client.PostAsJsonAsync("/api/auth/login", new { username = MasterFactory.AdminUser, password = MasterFactory.AdminPassword }));

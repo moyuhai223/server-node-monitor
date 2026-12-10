@@ -29,6 +29,13 @@ public sealed class MasterFactory : WebApplicationFactory<Program>, IAsyncLifeti
         builder.UseSetting("Snm:Themes:BuiltInDir", FindRepoDir("web", "themes"));
     }
 
+    public WebApplicationFactory<Program> WithIsolatedWebHostBuilder(Action<IWebHostBuilder> configure) => WithWebHostBuilder(builder =>
+    {
+        // A second Master must own a different database, just as in a real deployment.
+        builder.UseSetting("Snm:DataDir", Path.Combine(DataDir, "child-" + Guid.NewGuid().ToString("N")));
+        configure(builder);
+    });
+
     private static string FindRepoDir(params string[] parts)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

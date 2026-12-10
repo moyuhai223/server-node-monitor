@@ -67,7 +67,7 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: test
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.rid == 'linux-arm64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     strategy:
       matrix:
         rid: [ linux-x64, linux-arm64 ]
@@ -89,6 +89,7 @@ jobs:
           VERSION=${GITHUB_REF_NAME#v}
           dotnet publish src/SNM.Master/SNM.Master.csproj -c Release -r ${{ matrix.rid }} --self-contained true \
             -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:Version=$VERSION -o out/${{ matrix.rid }}
+          python3 scripts/test-offline-restore.py "out/${{ matrix.rid }}/snm-master"
           cp LICENSE out/${{ matrix.rid }}/ 2>/dev/null || true
           cp src/SNM.Contracts/THIRD-PARTY-NOTICES.md out/${{ matrix.rid }}/
           tar czf snm-master-${{ matrix.rid }}.tar.gz -C out/${{ matrix.rid }} .

@@ -470,3 +470,5 @@ VoceChat 示例：URL 填 `/api/bot/send_to_user/用户ID` 对应的完整地址
 | GET / DELETE | `/api/system/backups/{id}` | 下载单文件数据库（附件、`no-store`）/ 永久删除（204） |
 | GET | `/api/settings/themes/{id}/history` | 按归档时间倒序返回 `revision, version, archivedUtc, bytes` |
 | POST | `/api/settings/themes/{id}/history/{revision}/restore` | 校验并恢复该主题历史包，返回主题信息；未知版本为 404 |
+
+**v1.3.0 离线恢复辅助**：`GET /api/system/backups/{id}/compatibility` 返回 `schema`、`currentSchema`、`needsMigration`、`bytes`，不可兼容返回 400；`GET /api/system/backups/{id}/restore-script` 下载需在主机上本地确认执行的脚本。两者仅限管理员，均不修改生产数据库。没有 HTTP 恢复接口。

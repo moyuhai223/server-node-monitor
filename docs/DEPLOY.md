@@ -722,3 +722,20 @@ Docker:`docker compose pull && docker compose up -d`(卷内数据自动迁移)�
 | 告警未发送 | 设置 → 通知渠道 → 测试;`/api/alerts/{id}` 的 `deliveries` 查看错误;冷却期内的新触发不通知(事件 `notified=false`) |
 | 数据库变大 | `PRAGMA wal_checkpoint` 是否执行(每日 03:00);`RetentionService` 日志;`/api/system/info.dbSizeBytes/walSizeBytes` |
 | 安装脚本 404 | 令牌过期(24 h)→ 后台重新生成;`site.publicBaseUrl` 与实际域名不一致 |
+
+### v1.3.0：离线恢复演练
+
+管理员在 **系统设置 → 数据库备份** 选择手动快照，点击「检查兼容性」查看数据库迁移版本。该检查只看格式与版本；完整校验在命令行执行。网页只能下载脚本，不能启动恢复。仅恢复来自可信管理员的完整单文件 SQLite 快照；主题、外部配置和文件密钥不包含在内。
+
+标准 systemd 安装：在 Master 主机上检查下载的 `restore-master.sh`，以 root 运行 `sh restore-master.sh`（或把外部快照的绝对路径作为第一个参数）。脚本预检后要求手输 `RESTORE`，用服务账号执行恢复，等待成功或回滚回执。非标准安装 / Docker：先备好数据卷副本，以与服务相同的账号运行以下命令：
+
+```sh
+snm-master restore --file /backup/snapshot.db --data-dir /var/lib/snm-master --dry-run
+# 停止所有使用这个目录的 Master、旧版本实例及第三方 SQLite 写入进程后：
+snm-master restore --file /backup/snapshot.db --data-dir /var/lib/snm-master
+# 使用相同的数据目录重新启动 Master，观察日志和 /api/health。
+```
+
+正式恢复前必须有目标 `snm.db`，新主机请先初始化并停服。v1.3.0 Master 与恢复命令使用同一数据目录独占锁；旧版本和外部进程不识别此锁，必须由操作者停掉。只接受与当前迁移链相同或是其前缀的数据库。预检要求目标卷有快照大小 + 两倍原库文件组大小 + 64 MiB 可用；空间可能在预检后变化。保护副本位于 `<DataDir>/.snm-restore-<事务ID>/`，包含原有的 DB、WAL/SHM 或 journal、文件哈希和最终回执。快照切换和回滚临时文件始终在数据卷，原始上传包不变。
+
+首次启动通过迁移、监听和数据库检查后写入 `accepted`。试启动失败会还原旧库，systemd 按原策略重启；非服务模式需重新启动。进程在切换、回滚或试启动途中被杀，会在下次启动前恢复原库。首次试启动前也可停服执行 `snm-master restore --rollback --data-dir /var/lib/snm-master` 取消。已确认的恢复不会因后续普通启动失败被撤销。安全副本含私密数据，不会自动清理；核对业务数据并另行备份后再由管理员归档。不要手动移除待确认恢复标记。

@@ -13,9 +13,12 @@
       <n-list-item v-for="item in items" :key="item.id">
         <div>{{ new Date(item.createdUtc).toLocaleString() }} · {{ (item.bytes / 1048576).toFixed(2) }} MiB</div>
         <small class="font-mono opacity-60">{{ item.id }}</small>
+        <div v-if="checks[item.id]" class="mt-4 text-12">数据库版本 {{ checks[item.id].schema }} · {{ checks[item.id].needsMigration ? '兼容，首次启动将迁移' : '与当前 Master 一致' }}。停服恢复前仍需完整校验。</div>
         <template #suffix>
           <n-space>
             <n-button size="small" @click="download(item)">下载</n-button>
+            <n-button size="small" @click="inspect(item)">检查兼容性</n-button>
+            <n-button size="small" @click="download(item, true)">下载离线恢复脚本</n-button>
             <n-button size="small" type="error" secondary @click="remove(item)">删除</n-button>
           </n-space>
         </template>
@@ -31,6 +34,10 @@ const url = '/system/backups'
 const items = ref([])
 const loading = ref(false)
 const creating = ref(false)
+const checks = ref({})
+async function inspect(item) {
+  checks.value[item.id] = (await request.get(`${url}/${item.id}/compatibility`)).data
+}
 async function load() {
   loading.value = true
   try { items.value = (await request.get(url)).data }
@@ -46,11 +53,11 @@ async function create() {
   }
   finally { creating.value = false }
 }
-async function download(item) {
-  const blob = await request.get(`${url}/${item.id}`, { responseType: 'blob', timeout: 0 })
+async function download(item, script = false) {
+  const blob = await request.get(`${url}/${item.id}${script ? '/restore-script' : ''}`, { responseType: 'blob', timeout: 0 })
   const link = document.createElement('a')
   link.href = URL.createObjectURL(blob)
-  link.download = `snm-${item.id}.db`
+  link.download = script ? 'restore-master.sh' : `snm-${item.id}.db`
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 60000)
 }

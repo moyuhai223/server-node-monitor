@@ -36,6 +36,21 @@ public sealed class DatabaseBackups(DataPaths paths)
         if (!File.Exists(path) || (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw ApiException.NotFound();
         return path;
     }
+    public RestoreInfo Compatibility(string id)
+    {
+        var file = Existing(id);
+        try { return OfflineRestore.Inspect(file, full: false); }
+        catch (Exception ex) when (ex is InvalidDataException or SqliteException)
+        { throw ApiException.BadRequest("备份与当前 Master 不兼容：" + ex.Message); }
+    }
+    public string RestoreScript(string id)
+    {
+        Compatibility(id);
+        using var source = typeof(DatabaseBackups).Assembly.GetManifestResourceStream("restore-master.sh")!;
+        using var reader = new StreamReader(source);
+        var data = "'" + paths.DataDir.Replace("'", "'\"'\"'") + "'";
+        return reader.ReadToEnd().Replace("\r\n", "\n").Replace("@@ID@@", Guid.ParseExact(id, "N").ToString("N")).Replace("@@DATA@@", data);
+    }
     public Stream Open(string id)
     {
         try { return new FileStream(Existing(id), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }

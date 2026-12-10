@@ -14,6 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main
 - 默认只监听 `127.0.0.1:5080`;首次安装若未给 `--admin-password` 会生成随机密码并**只打印一次**。
 - 反向代理:加 `--nginx m.example.com` 自动写入 Nginx 站点(HTTP,`/hubs/` 已开 WebSocket),随后 `certbot --nginx -d m.example.com` 上 TLS;用 1Panel 的话在面板里把域名反代到 `127.0.0.1:5080` 并开启 WebSocket。
 - 升级:重跑同一条命令(会先停服务并备份数据库到 `backups/`);状态:`... | bash -s -- status`;卸载:`... | bash -s -- uninstall`(加 `--purge` 连数据一起删)。
+- 数据库恢复：在 **系统设置 → 数据库备份** 检查版本、下载离线恢复脚本；先做只读预检，再停服恢复。操作步骤和自动回滚条件见 [部署指南](docs/DEPLOY.md#v130离线恢复演练)。
 - 其他选项:`--port`、`--listen`、`--data-dir`、`--timezone`、`--version vX.Y.Z`、`--yes`(免交互)、`--dry-run`。容器部署见 [deploy/docker](deploy/docker)。
 
 ### 探针(被监控的服务器)

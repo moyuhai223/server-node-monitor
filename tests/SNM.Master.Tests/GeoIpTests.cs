@@ -219,7 +219,7 @@ public sealed class GeoIpTests(MasterFactory factory) : IClassFixture<MasterFact
     public async Task Admin_refresh_endpoint_recalculates_countries_and_reports_the_source()
     {
         using var http = new DatasetHttp();
-        using var app = factory.WithWebHostBuilder(builder =>
+        using var app = factory.WithIsolatedWebHostBuilder(builder =>
         {
             builder.UseSetting("Snm:GeoIp:Enabled", "true");
             builder.ConfigureServices(services => services.AddHttpClient("geoip").ConfigurePrimaryHttpMessageHandler(() => http));

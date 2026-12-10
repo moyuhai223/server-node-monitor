@@ -23,17 +23,23 @@ using SNM.Master.Services;
 
 try { Console.OutputEncoding = System.Text.Encoding.UTF8; } catch (Exception ex) when (ex is IOException or System.Security.SecurityException) { }
 
-var builder = WebApplication.CreateBuilder(args);
+var restoreCommand = args.FirstOrDefault() == "restore";
+var hostArgs = restoreCommand ? Array.Empty<string>() : args;
+var builder = WebApplication.CreateBuilder(hostArgs);
 
 // ---- 1. configuration: appsettings -> appsettings.{Env} -> env (Snm__*) -> SNM_* aliases -> command line (docs/DESIGN.md 5-6)
 builder.Configuration.AddInMemoryCollection(EnvAlias.Read(Environment.GetEnvironmentVariable));
-builder.Configuration.AddCommandLine(args);
+builder.Configuration.AddCommandLine(hostArgs);
 var snm = builder.Configuration.GetSection(SnmOptions.Section).Get<SnmOptions>() ?? new SnmOptions();
 builder.Services.Configure<SnmOptions>(builder.Configuration.GetSection(SnmOptions.Section));
 
 // ---- 2. options validation + data directories
 var paths = new DataPaths(Path.IsPathRooted(snm.DataDir) ? snm.DataDir : Path.Combine(builder.Environment.ContentRootPath, snm.DataDir));
+if (restoreCommand) { Environment.ExitCode = RestoreCommand.Run(args[1..], paths.DataDir); return; }
 Directory.CreateDirectory(paths.DataDir);
+using var databaseLease = OfflineRestore.Acquire(paths);
+var restoreGuard = new OfflineRestore(paths);
+using var bootTrial = restoreGuard.GuardBoot();
 Directory.CreateDirectory(paths.GeoIpDir);
 Directory.CreateDirectory(paths.BackupsDir);
 var listenUrls = snm.Listen.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -188,7 +194,7 @@ builder.Services.AddSignalR(o =>
     .AddHubOptions<AdminHub>(o => o.AddFilter<AdminSessionFilter>())
     .AddHubOptions<PublicHub>(o => o.MaximumReceiveMessageSize = 1024);
 
-var app = builder.Build();
+await using var app = builder.Build();
 
 // ---- 5. pipeline (docs/DESIGN.md 5)
 app.UseForwardedHeaders();
@@ -269,7 +275,21 @@ await app.Services.GetRequiredService<StartupInitializer>().EnsureInitializedAsy
         settings.PublicBaseUrl.Length > 0 ? settings.PublicBaseUrl : "(未配置 - 安装脚本需要 site.publicBaseUrl)");
 }
 
-await app.RunAsync();
+try
+{
+    await app.StartAsync();
+    if (bootTrial.Pending)
+    {
+        // Migrations, hosted services, the listener and a query against the restored DB must all succeed.
+        await using var check = await app.Services.GetRequiredService<IDbContextFactory<SnmDbContext>>().CreateDbContextAsync();
+        var cn = check.Database.GetDbConnection(); await cn.OpenAsync();
+        await using var query = cn.CreateCommand(); query.CommandText = "PRAGMA quick_check";
+        if (!Equals(await query.ExecuteScalarAsync(), "ok")) throw new InvalidDataException("启动后的数据库健康检查失败");
+        bootTrial.Accept();
+    }
+}
+finally { if (bootTrial.Pending) await app.StopAsync(); }
+await app.WaitForShutdownAsync();
 
 /// <summary>Exposed for WebApplicationFactory-based integration tests.</summary>
 public partial class Program;
