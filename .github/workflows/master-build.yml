@@ -36,12 +36,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           python3 scripts/pack-emerald-upload.py
-          bash scripts/pack-theme.sh web/themes/nodeget
+          for id in default minimal nodeget panorama; do bash scripts/pack-theme.sh "web/themes/$id"; done
           python3 scripts/test-nodeget-package.py snm-theme-nodeget-*.zip
-          mv snm-theme-nodeget-*.zip artifacts/
+          mv snm-theme-*.zip artifacts/
           git archive --format=zip --prefix="server-node-monitor-${GITHUB_REF_NAME}/" -o "artifacts/server-node-monitor-${GITHUB_REF_NAME}-source.zip" HEAD
           cd artifacts
-          for zip in snm-theme-{emerald,nodeget}-*.zip server-node-monitor-*-source.zip; do sha256sum "$zip" > "$zip.sha256"; done
+          for zip in snm-theme-*.zip server-node-monitor-*-source.zip; do sha256sum "$zip" > "$zip.sha256"; done
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:

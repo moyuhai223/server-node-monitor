@@ -40,7 +40,7 @@ rm -rf "$OUT_ABS/admin"
 
 # theme SDK -> web/sdk/dist (served at /vendor in development) and $OUT/vendor
 mkdir -p web/sdk/dist
-cp web/sdk/snm-client.js web/sdk/dist/
+cp web/sdk/{snm-client,probe-panel}.js web/sdk/dist/
 cp web/sdk/node_modules/@microsoft/signalr/dist/browser/signalr.min.js web/sdk/dist/
 cp web/sdk/node_modules/@microsoft/signalr-protocol-msgpack/dist/browser/signalr-protocol-msgpack.min.js web/sdk/dist/
 rm -rf "$OUT_ABS/vendor"; mkdir -p "$OUT_ABS/vendor"

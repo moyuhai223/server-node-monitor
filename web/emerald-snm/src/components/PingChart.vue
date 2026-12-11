@@ -309,11 +309,11 @@ async function fetchRecords() {
 
     remoteData.value = records
     lossRecordsData.value = result.lossRecords ?? []
+    const previous = new Set(tasks.value.map(t => t.id))
+    const selected = new Set(selectedTaskIds.value)
     tasks.value = result.tasks
-
-    if (tasks.value.length > 0 && selectedTaskIds.value.length === 0) {
-      selectedTaskIds.value = tasks.value.map(t => t.id)
-    }
+    // Preserve user choices across live updates, but never leave a replacement route invisible.
+    selectedTaskIds.value = result.tasks.filter(t => !previous.has(t.id) || selected.has(t.id)).map(t => t.id)
   }
   catch (err) {
     if (requestId !== fetchRequestId)
@@ -398,17 +398,22 @@ const chartData = computed(() => {
     return []
 
   if (cutPeak.value) {
-    data = cutPeakValues(data, selectedKeys)
+    data = cutPeakValues(data.map(row => ({ ...row })), selectedKeys)
   }
 
   if (selectedKeys.length > 0 && data.length > 0) {
     // 长范围降采样后桶间隔会变大，按查询跨度放宽插值上限，避免 7 天+ 曲线被硬截断
     const bucketMs = Math.ceil((selectedHours.value * 3600_000) / HISTORY_MAX_POINTS)
+    const measured = mergedData.value
     data = interpolateNullsLinear(data, selectedKeys, {
       maxGapMultiplier: 6,
       minCapMs: 2 * 60_000,
       maxCapMs: Math.max(30 * 60_000, bucketMs * 6),
     })
+    // Missing columns can be aligned across asynchronous routes; an explicit failure is never estimated.
+    for (const [i, row] of data.entries()) {
+      for (const k of selectedKeys) if (measured[i]?.[k] === null) row[k] = null
+    }
   }
 
   return data
@@ -634,7 +639,8 @@ const pingChartOption = computed(() => {
       type: 'line' as const,
       data: data.map(d => d[task.id] as number | null ?? null),
       smooth: showDelay.value ? (cutPeak.value ? 0.6 : 0.1) : 0,
-      showSymbol: false,
+      showSymbol: showDelay.value,
+      symbolSize: 3,
       connectNulls: false,
       lineStyle: { width: showDelay.value ? 1.5 : 0, color, cap: 'round' as const },
       itemStyle: { color, opacity: showDelay.value ? 1 : 0 },
@@ -758,7 +764,6 @@ const pingChartOption = computed(() => {
 // ==================== 生命周期 ====================
 
 watch(selectedView, () => {
-  selectedTaskIds.value = []
   fetchRecords()
 })
 
@@ -782,7 +787,7 @@ onUnmounted(stopUpdates)
 </script>
 
 <template>
-  <div class="flex flex-col gap-4">
+  <div data-ping-panel class="flex flex-col gap-4">
     <!-- 时间选择器 -->
     <Tabs v-model="selectedView" class="w-full items-center">
       <div class="min-w-0 flex-1 overflow-x-auto pointer-events-auto">
@@ -820,7 +825,7 @@ onUnmounted(stopUpdates)
         {{ error }}
       </div>
       <div v-else-if="tasks.length === 0 && !loading" class="py-8">
-        <Empty description="暂无延迟数据" />
+        <Empty description="尚未配置探测线路" />
       </div>
 
       <template v-else>
@@ -843,8 +848,10 @@ onUnmounted(stopUpdates)
               <div class="flex gap-2 items-center">
                 <div class="rounded h-4 w-1" :style="{ backgroundColor: task.color }" />
                 <span class="text-sm font-semibold truncate">{{ task.name }}</span>
-                <span v-if="task.stale" class="text-xs text-muted-foreground">已过期</span>
+                <span v-if="task.lastState === undefined" class="text-xs text-muted-foreground">等待首个样本</span>
+                <span v-else-if="task.stale" class="text-xs text-muted-foreground">已过期</span>
                 <span v-else-if="task.lastState === 1 || task.lastState === 2" class="text-xs text-rose-500">最近失败</span>
+                <span v-else-if="task.latest !== undefined" class="text-xs">{{ task.latest.toFixed(1) }} ms</span>
                 <span v-else-if="task.lastState === 3" class="text-xs text-muted-foreground">不支持</span>
                 <div class="flex-1" />
                 <DataTooltip placement="left" touch-trigger="tap" content-class="!rounded p-3 w-60 backdrop-blur">

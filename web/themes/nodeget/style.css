@@ -137,3 +137,10 @@ td.name { font-weight: 500; } td .mono { font-size: 12px; }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .node-foot .l {flex-wrap:wrap;gap:3px 12px}.node-foot .l > span {white-space:nowrap}.node-foot .monthly {flex-basis:100%;font-size:11px}.node-foot .l + .l{margin-top:4px}
+
+[data-ping-panel][hidden] { display:none !important }
+[data-ping-panel] { margin-block:8px; font-size:.82rem; text-align:start }
+[data-ping-panel] > strong, [data-ping-panel] > small { display:block }
+[data-ping-panel] > div { display:grid; grid-template-columns:minmax(3em,1fr) auto minmax(42px,1fr) auto; align-items:center; gap:.4em }
+[data-ping-panel] > div > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+[data-ping-panel] svg { width:100%; height:26px; color:var(--accent,var(--primary,#3984c6)) }

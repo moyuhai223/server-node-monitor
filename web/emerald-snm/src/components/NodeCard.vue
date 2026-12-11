@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { probesVisible } from '@/utils/api'
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { computed } from 'vue'
@@ -223,7 +224,7 @@ function openPingDialog() {
                 </span>
               </DataTooltip>
             </div>
-            <div class="flex items-center justify-between">
+            <div v-if="probesVisible" class="flex items-center justify-between">
               <span class="truncate">
                 三网
               </span>
@@ -243,7 +244,7 @@ function openPingDialog() {
                 N/A
               </div>
             </div>
-            <div class="grid grid-cols-6 gap-x-3">
+            <div v-if="probesVisible" class="grid grid-cols-6 gap-x-3">
               <!-- 延迟 -->
               <div
                 role="button" tabindex="0"

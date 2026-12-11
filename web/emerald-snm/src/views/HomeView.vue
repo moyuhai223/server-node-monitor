@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { probesVisible } from '@/utils/api'
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { useDebounceFn } from '@vueuse/core'
@@ -119,7 +120,7 @@ const selectedPingNode = computed(() => {
 })
 
 const pingDialogOpen = computed({
-  get: () => selectedPingNode.value !== null,
+  get: () => probesVisible.value && selectedPingNode.value !== null,
   set: (open: boolean) => {
     if (!open)
       selectedPingNodeUuid.value = null

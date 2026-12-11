@@ -65,3 +65,24 @@ test('SDK merges sequenced deltas, repairs gaps once and never resurrects delete
   assert.equal(client.state.nodes[0].osIcon, '');
   await client.stop(); delete globalThis.window; delete globalThis.signalR;
 });
+
+test('compact RTT panel keeps successful islands, real zero and one bounded SVG per route; privacy purges DOM', async () => {
+  const { renderProbePanel } = await asModule('../web/sdk/probe-panel.js');
+  class Element {
+    constructor(tag) { this.tag = tag; this.dataset = {}; this.children = []; this.attrs = {}; }
+    setAttribute(k,v) { this.attrs[k] = v; }
+    append(...items) { this.children.push(...items); }
+    replaceChildren(...items) { this.children = items; }
+  }
+  const prev = globalThis.document;
+  try {
+    globalThis.document = { createElement: t => new Element(t), createElementNS: (_,t) => new Element(t), createDocumentFragment: () => new Element('fragment') };
+    const panel = new Element('section'), route = {id: 1, kind:0, name:'Public', stream:1, end:3, points:[{state:0,us:0},{state:1,us:-1},{state:0,us:15500}]};
+    renderProbePanel(panel,{id:1,probes:[route]},true);
+    const row=panel.children[0].children[1]; assert.equal(row.children.at(-1).textContent,'15.5 ms');
+    assert.deepEqual(row.children[2].children[0].attrs.d.match(/[ML]/g),['M','M']);
+    renderProbePanel(panel,{id:2,probes:[{...route,points:[...route.points.slice(0,2),{state:3,us:-1}]}]},true);
+    assert.equal(panel.children[0].children[1].children.at(-1).textContent,'不支持');
+    renderProbePanel(panel,{id:2,probes:[]},false);assert.equal(panel.hidden,true);assert.deepEqual(panel.children,[]);
+  } finally { if (prev === undefined) delete globalThis.document; else globalThis.document = prev; }
+});

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { probesVisible } from '@/utils/api'
 import type { NodeData } from '@/stores/nodes'
 import { Icon } from '@iconify/vue'
 import { computed, ref } from 'vue'
@@ -48,7 +49,7 @@ const columns = computed<ColumnConfig[]>(() => [
   { key: 'traffic', label: '流量', width: '100px', sortable: true },
   { key: 'rate', label: '速率', width: '80px', sortable: true },
   { key: 'networks', label: '线路', width: '136px', sortable: false },
-].filter(col => col.key !== 'traffic' || appStore.publicSettings?.theme_settings?.snmShowTraffic !== false))
+].filter(col => col.key !== 'networks' || probesVisible.value).filter(col => col.key !== 'traffic' || appStore.publicSettings?.theme_settings?.snmShowTraffic !== false))
 
 const sortKey = ref<string>('')
 const sortDir = ref<1 | -1>(1)

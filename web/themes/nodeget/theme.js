@@ -1,3 +1,4 @@
+import { renderProbePanel } from './probe-panel.js';
 // nodeget theme - layout and interaction modelled on NodeGet-StatusShow; data via the SNM theme SDK.
 import { createClient, fmt } from '/vendor/snm-client.js';
 
@@ -320,6 +321,7 @@ function renderDetail() {
   const n = client.state.byId.get(detailId);
   if (!n) { closeDetail(); return; }
   const l = n.live, now = Date.now(), site = client.state.site;
+  renderProbePanel($('d-probes'), n, site.showProbes);
   $('d-dot').className = `dot ${dotCls(l)}`;
   $('d-name').textContent = n.name;
   $('d-flag').textContent = fmt.flag(n.cc); $('d-flag').title = fmt.country(n.cc);
@@ -381,7 +383,9 @@ function redrawCharts() {
 window.addEventListener('resize', redrawCharts);
 
 // ---------------------------------------------------------------- SDK events
+client.on('probes',(s,id) => { if(detailId === id) renderProbePanel($('d-probes'),s.byId.get(id),s.site.showProbes); });
 client.on('site', (site) => {
+  if(detailId !== null) renderProbePanel($('d-probes'),client.state.byId.get(detailId),site.showProbes);
   options = site.options || {};
   $('site-name').textContent = options.siteName || site.title;
   document.title = options.siteName || site.title;

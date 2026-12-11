@@ -1,5 +1,6 @@
 // Public data comes exclusively from SNM's theme SDK, not monitor-probe's REST API.
 import { createClient } from '/vendor/snm-client.js'
+import { shallowRef } from 'vue'
 import fields from '../../theme-options.json'
 import { toMetricsResponse, toMonitorNode } from './snm-mapping.mjs'
 export interface MeResponse {
@@ -129,6 +130,8 @@ export interface NodeMetricsResponse {
 
 
 export const client = createClient({ theme: document.documentElement.dataset.snmTheme || 'emerald', historyPoints: 60 })
+export const probesVisible = shallowRef(client.state.site.showProbes !== false)
+client.on('site', (site: { showProbes?: boolean }) => { probesVisible.value = site.showProbes !== false })
 const listeners = new Set<() => void>()
 export function subscribeUpdates(fn: () => void): () => void { listeners.add(fn); return () => { listeners.delete(fn) } }
 for (const name of ['snapshot', 'nodes', 'update', 'probes']) client.on(name, () => { for (const fn of listeners) fn() })

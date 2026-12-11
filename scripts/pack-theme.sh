@@ -11,7 +11,7 @@ VER=$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$DIR/theme.json" | head -1)
 [ -n "$ID" ] || { echo "theme.json has no id" >&2; exit 2; }
 OUT=${2:-"snm-theme-$ID-${VER:-0.0.0}.zip"}
 PY=$(command -v python3 || command -v python) || { echo "python is required" >&2; exit 2; }
-"$PY" - "$DIR" "$OUT" <<'EOF'
+"$PY" - "$DIR" "$OUT" "$(dirname "$0")/../web/sdk/probe-panel.js" <<'EOF'
 import os, sys, zipfile
 src, out = sys.argv[1], sys.argv[2]
 allowed = {'.html','.htm','.css','.js','.mjs','.json','.map','.svg','.png','.jpg','.jpeg','.gif','.webp','.avif','.ico','.woff','.woff2','.ttf','.otf','.eot','.txt','.md','.webmanifest','.mp4','.webm','.mp3','.wasm'}
@@ -22,6 +22,9 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         for f in files:
             p = os.path.join(root, f); rel = os.path.relpath(p, src).replace(os.sep, '/')
             if os.path.splitext(f)[1].lower() not in allowed: print('skip (type not allowed):', rel); continue
+            # Inline the shared widget for independent uploads (no dependency on a newer Master SDK).
+            if rel == 'probe-panel.js' and open(p, encoding='utf-8').read().strip() == "export { renderProbePanel } from '/vendor/probe-panel.js';":
+                p = sys.argv[3]
             z.write(p, rel); count += 1
 print(f'{out}: {count} files')
 EOF

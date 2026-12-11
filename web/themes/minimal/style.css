@@ -20,3 +20,10 @@ td.name { font-weight: 600; } td.name .cc { margin-right: 6px; }
 td.empty { text-align: center; color: var(--muted); padding: 40px; }
 footer { padding: 14px 22px; color: var(--muted); font-size: 12px; }
 @media (max-width: 900px) { th:nth-child(5), td:nth-child(5), th:nth-child(9), td:nth-child(9) { display: none; } }
+
+[data-ping-panel][hidden] { display:none !important }
+[data-ping-panel] { margin-block:8px; font-size:.82rem; text-align:start }
+[data-ping-panel] > strong, [data-ping-panel] > small { display:block }
+[data-ping-panel] > div { display:grid; grid-template-columns:minmax(3em,1fr) auto minmax(42px,1fr) auto; align-items:center; gap:.4em }
+[data-ping-panel] > div > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+[data-ping-panel] svg { width:100%; height:26px; color:var(--accent,var(--primary,#3984c6)) }

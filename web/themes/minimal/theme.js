@@ -1,3 +1,4 @@
+import { renderProbePanel } from './probe-panel.js';
 // minimal theme: the smallest useful consumer of the SNM theme SDK (docs/THEMES.md).
 import { createClient, fmt } from '/vendor/snm-client.js';
 
@@ -36,6 +37,13 @@ function renderAll(state) {
   $('subtitle').hidden = !state.site.subtitle;
   const now = Date.now();
   rows.innerHTML = state.nodes.length ? state.nodes.map((n) => row(n, now)).join('') : '<tr><td colspan="10" class="empty">暂无节点</td></tr>';
+  for (const tr of rows.querySelectorAll('tr[data-id]')) {
+    const node = state.byId.get(Number(tr.dataset.id));
+    if (!state.site.showProbes) continue;
+    const extra = rows.insertRow(tr.sectionRowIndex + 1), td = extra.insertCell(); td.colSpan = 10;
+    const panel = document.createElement('section'); panel.dataset.pingPanel = ''; td.append(panel);
+    renderProbePanel(panel, node, true);
+  }
   summary(state);
 }
 
@@ -46,6 +54,8 @@ function summary(state) {
 
 client.on('snapshot', renderAll);
 client.on('nodes', renderAll);
+client.on('site', (_,s) => renderAll(s));
+client.on('probes',(s,id) => { const panel=rows.querySelector(`tr[data-id="${id}"] + tr [data-ping-panel]`); if(panel) renderProbePanel(panel,s.byId.get(id),s.site.showProbes); });
 client.on('update', (state, ids) => {
   const now = Date.now();
   for (const id of ids) {
@@ -57,7 +67,12 @@ client.on('update', (state, ids) => {
 });
 client.on('tick', (now, state) => {
   // refresh relative times once a minute-ish without re-rendering everything
-  if (now % 10000 < 1000) renderAll(state);
+  if (now % 10000 < 1000) {
+    for (const tr of rows.querySelectorAll('tr[data-id]')) {
+      const n = state.byId.get(Number(tr.dataset.id));
+      if (n?.live.ts) tr.lastElementChild.textContent = fmt.ago(n.live.ts, now);
+    }
+  }
 });
 client.on('connection', ({ status }) => {
   const el = $('conn');

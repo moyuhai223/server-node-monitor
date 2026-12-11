@@ -1,3 +1,4 @@
+import { renderProbePanel } from './probe-panel.js';
 // Default theme for the Server Node Monitor public dashboard, built on the theme SDK (docs/THEMES.md).
 // Rendering only: the connection, state, history buffers and BigInt handling live in /vendor/snm-client.js.
 import { createClient, drawSparkline, fmt } from '/vendor/snm-client.js';
@@ -51,7 +52,7 @@ function cardTemplate() {
     </div>
     <div class="net"><span class="rx">↓ –</span><span class="tx">↑ –</span></div>
     <div class="traffic"><span class="label">本月流量</span><div class="bar"><i data-k="traffic"></i></div><span class="value" data-v="traffic">–</span></div>
-    <canvas class="spark"></canvas>
+    <canvas class="spark"></canvas><section data-ping-panel hidden></section>
     <div class="card-foot"><span class="seen"></span></div>`;
   return el;
 }
@@ -74,6 +75,7 @@ function renderMeta(node, site) {
   el.querySelector('.flag').textContent = fmt.flag(node.cc);
   el.querySelector('.flag').title = fmt.country(node.cc);
   el.querySelector('.name').textContent = node.name;
+  renderProbePanel(el.querySelector('[data-ping-panel]'), node, site.showProbes);
   const specs = el.querySelector('.specs');
   if (site.showSpecs && (node.cores || node.memMb || node.diskMb)) { specs.hidden = false; specs.dataset.base = `${node.cores} 核 · ${fmt.mb(node.memMb)} · ${fmt.mb(node.diskMb)}`; }
   else { specs.hidden = true; specs.dataset.base = ''; }
@@ -145,9 +147,11 @@ client.on('site', (site) => {
   const sub = $('site-subtitle');
   sub.textContent = site.subtitle; sub.hidden = !site.subtitle;
   applyOptions(site.options || {});
+  for (const n of client.state.nodes) if(cards.has(n.id)) renderProbePanel(cards.get(n.id).querySelector('[data-ping-panel]'),n,site.showProbes);
 });
 client.on('snapshot', (state) => { renderAll(state); setStatus(state); });
 client.on('nodes', renderAll);
+client.on('probes', (s,id) => { const el=cards.get(id); if(el) renderProbePanel(el.querySelector('[data-ping-panel]'),s.byId.get(id),s.site.showProbes); });
 client.on('update', (state, ids) => {
   const now = Date.now();
   for (const id of ids) { const node = state.byId.get(id); if (node) { renderLive(node, now); dirty.add(id); } }

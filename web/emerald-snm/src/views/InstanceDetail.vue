@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { probesVisible } from '@/utils/api'
 import { Icon } from '@iconify/vue'
 import { computed, defineAsyncComponent, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -292,7 +293,7 @@ const trafficProgressStyle = computed(() => ({
       </div>
 
       <LoadChart :uuid="data.uuid" class="px-4" />
-      <PingChart :uuid="data.uuid" class="px-4" />
+      <PingChart v-if="probesVisible" :uuid="data.uuid" class="px-4" />
     </template>
   </div>
 </template>

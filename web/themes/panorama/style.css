@@ -807,3 +807,5 @@ footer {
     transition: none !important;
   }
 }
+
+.probe-section[hidden] { display:none !important }

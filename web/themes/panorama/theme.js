@@ -38,7 +38,7 @@ function createCard(node) {
   const el = document.createElement("article");
   el.className = "node";
   // Only fixed markup is inserted; names and all server values use textContent.
-  el.innerHTML = `<div class="node-main"><div class="node-header"><span class="flag"></span><div class="node-title"><h3></h3><span class="node-country"></span></div><span class="status"></span></div><div class="specs"></div><div class="metrics">${["cpu", "mem", "disk"].map((k, i) => `<div><div class="metric-label"><span>${["CPU", "内存", "磁盘"][i]}</span><strong data-value="${k}"></strong></div><div class="bar ${k}"><i data-bar="${k}"></i></div></div>`).join("")}</div><div class="network"><span class="rx"><em>↓</em>下载<b></b></span><span class="tx"><em>↑</em>上传<b></b></span></div><canvas class="spark" role="img" aria-label="最近两分钟 CPU 与网络速率趋势"></canvas><div class="traffic"><span>本月流量</span><span class="traffic-value"></span></div><div class="node-foot"><span class="uptime"></span><span class="seen"></span></div></div><div class="probe-section"><div class="probe-heading">网络质量<span>LATENCY</span></div><div class="probe-list"></div></div>`;
+  el.innerHTML = `<div class="node-main"><div class="node-header"><span class="flag"></span><div class="node-title"><h3></h3><span class="node-country"></span></div><span class="status"></span></div><div class="specs"></div><div class="metrics">${["cpu", "mem", "disk"].map((k, i) => `<div><div class="metric-label"><span>${["CPU", "内存", "磁盘"][i]}</span><strong data-value="${k}"></strong></div><div class="bar ${k}"><i data-bar="${k}"></i></div></div>`).join("")}</div><div class="network"><span class="rx"><em>↓</em>下载<b></b></span><span class="tx"><em>↑</em>上传<b></b></span></div><canvas class="spark" role="img" aria-label="最近两分钟 CPU 与网络速率趋势"></canvas><div class="traffic"><span>本月流量</span><span class="traffic-value"></span></div><div class="node-foot"><span class="uptime"></span><span class="seen"></span></div></div><div class="probe-section" data-ping-panel hidden><div class="probe-heading">网络质量<span>LATENCY</span></div><div class="probe-list"></div></div>`;
   cards.set(node.id, el);
   return el;
 }
@@ -85,6 +85,8 @@ function renderCard(node) {
 function renderProbes(el, node) {
   const list = el.querySelector(".probe-list");
   list.replaceChildren();
+  list.parentElement.hidden = !client.state.site.showProbes;
+  if (list.parentElement.hidden) return;
   if (!node.probes?.length) {
     const empty = document.createElement("div");
     empty.className = "probe-empty";
@@ -110,9 +112,9 @@ function renderProbes(el, node) {
       );
     const stats = probeStats(probe),
       last = stats.last;
-    let value = "未测量",
+    let value = "等待首个样本",
       tone = "muted";
-    if (!node.live.online) value = node.live.offline ? "节点离线" : "等待上报";
+    if (last && !node.live.online) value = node.live.offline ? "节点离线" : "等待上报";
     else if (stats.stale) value = "数据过期";
     else if (last) {
       value =
@@ -255,6 +257,7 @@ client.on("probes", (state, id) => {
   draw();
 });
 client.on("site", (site) => {
+  for (const n of client.state.nodes) { const el = cards.get(n.id); if (el) renderProbes(el,n); }
   $("site-title").textContent = site.title;
   document.title = site.title + " · 全景监控";
   $("subtitle").textContent = site.subtitle || "实时性能与网络质量，一目了然。";
