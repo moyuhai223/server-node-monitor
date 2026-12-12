@@ -21,6 +21,7 @@ export function renderProbePanel(panel, node, visible) {
     const last = points.at(-1), label = route.kind === 0 ? 'ICMP' : 'TCP';
     row.append(text('span', route.name),text('small', label));
     const chart = svg('svg', {viewBox:'0 0 162 28', role:'img', 'aria-label':`${route.name} ${label} 延迟趋势`});
+    if (panel.dataset.pingStretch !== undefined) chart.setAttribute('preserveAspectRatio', 'none');
     const max = Math.max(1000, ...points.filter(ok).map(p => p.us));
     let d = '', dots = '', linked = false;
     points.forEach((p, i) => {

@@ -32,6 +32,22 @@ const { chromium } = require(process.env.SNM_PLAYWRIGHT || 'playwright');
             assert.equal((line.match(/M/g) || []).length, 2);
             assert.equal(((await panel.locator('[data-samples]').getAttribute('d')).match(/M/g) || []).length, 2);
         }
+        if (id === 'nodeget') {
+            for (const dark of [false, true]) {
+                await page.locator('html').evaluate((el, value) => el.classList.toggle('dark', value), dark);
+                const info = await panel.locator('svg[role=img]').evaluate(svg => {
+                    const rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+                    const luminance = c => rgb(c).map(x => x / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((v,x,i) => v + x * [.2126,.7152,.0722][i],0);
+                    // Resolve the theme's solid card background even when the SVG is transparent.
+                    const swatch = document.createElement('i'); swatch.style.color = 'var(--card-solid)'; svg.parentElement.append(swatch);
+                    const bg = luminance(getComputedStyle(swatch).color); swatch.remove();
+                    const fg = luminance(getComputedStyle(svg.querySelector('[data-rtt]')).stroke);
+                    return {contrast:(Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05),height:svg.getBoundingClientRect().height};
+                });
+                console.log('nodeget', dark ? 'dark' : 'light', 'contrast', info.contrast.toFixed(2), 'height', info.height);
+                assert.ok(info.contrast >= 3 && info.height >= 48, 'Ping line must be visible against its chart background');
+            }
+        }
         await snapshot(false, { ...route, points: samples, end: 3 });
         await panel.waitFor({ state: 'hidden' });
         assert.equal(await page.getByText('RTT-QA', { exact: true }).count(), 0);
