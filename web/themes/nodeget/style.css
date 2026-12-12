@@ -138,20 +138,10 @@ td.name { font-weight: 500; } td .mono { font-size: 12px; }
 
 .node-foot .l {flex-wrap:wrap;gap:3px 12px}.node-foot .l > span {white-space:nowrap}.node-foot .monthly {flex-basis:100%;font-size:11px}.node-foot .l + .l{margin-top:4px}
 
-[data-ping-panel][hidden] { display:none !important }
-[data-ping-panel] { margin-block:8px; font-size:.82rem; text-align:start }
-[data-ping-panel] > strong, [data-ping-panel] > small { display:block }
-[data-ping-panel] > div { display:grid; grid-template-columns:minmax(5em,10em) 3em minmax(64px,1fr) 6em; align-items:center; gap:.4em }
-[data-ping-panel] > div > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-/* --accent is a hover surface in NodeGet, not a chart ink. Keep the plot legible in both palettes. */
-[data-ping-panel] { --rtt-ink:#1d4ed8 }
-html.dark [data-ping-panel] { --rtt-ink:#60a5fa }
-[data-ping-panel] > div { padding-block:4px }
-[data-ping-panel] > div > span:last-child { text-align:end; font-variant-numeric:tabular-nums }
-[data-ping-panel] svg { display:block; width:100%; height:52px; color:var(--rtt-ink); background:var(--card-solid); border:1px solid var(--border); border-radius:5px }
-[data-ping-panel] path { vector-effect:non-scaling-stroke }
-[data-ping-panel] path[data-rtt] { stroke-width:2 }
-@media(max-width:600px) {
-  [data-ping-panel] > div { grid-template-columns:minmax(0,1fr) auto auto }
-  [data-ping-panel] svg { grid-row:2; grid-column:1 / -1 }
-}
+[data-ping-panel][hidden] {display:none!important}
+[data-ping-panel] {margin-block:8px;min-width:0;--ping-0:#1d4ed8;--ping-1:#087950;--ping-2:#ab4809;--ping-3:#8244aa;--ping-4:#a82f55;--ping-5:#0b7186;--ping-6:#7e6108;--ping-7:#4c5b72}
+html.dark [data-ping-panel] {--ping-0:#75aaff;--ping-1:#49dba0;--ping-2:#ffae6a;--ping-3:#c59aff;--ping-4:#ff94ab;--ping-5:#60d5e8;--ping-6:#e5cb6d;--ping-7:#b7c8df}
+.ping-head,.ping-legend,.ping-chip,.ping-x {display:flex;align-items:center}
+.ping-head,.ping-legend {gap:8px;flex-wrap:wrap}.ping-head{justify-content:space-between}.ping-head small,.ping-x,.ping-y,.ping-note{color:var(--muted-fg);font-size:11px}
+.ping-legend {margin-block:12px}.ping-chip{cursor:pointer;gap:6px;max-width:100%;background:var(--card-solid);color:var(--fg);border:1px solid var(--border);border-radius:8px;font:inherit;font-size:12px;padding:5px 8px}.ping-chip:focus-visible{outline:2px solid var(--ring)}.ping-name{overflow-wrap:anywhere}.ping-key{width:13px;height:3px;background:var(--ink);flex:none}.ping-value,.ping-x,.ping-y{font-variant-numeric:tabular-nums}.ping-chip[aria-pressed=false]{opacity:.6}.ping-chip[aria-pressed=false] .ping-name{text-decoration:line-through}
+.ping-plot{display:grid;grid-template-columns:32px minmax(0,1fr);gap:5px}.ping-y{display:flex;flex-direction:column;justify-content:space-between;text-align:end}.ping-plot svg{height:clamp(134px,20vw,185px);width:100%;display:block;background:var(--card-solid);border-radius:4px}.ping-plot path,.ping-grid{vector-effect:non-scaling-stroke;fill:none}.ping-grid{stroke:var(--border);stroke-width:1}.ping-plot [data-rtt]{stroke-width:2}.ping-plot [data-samples]{stroke-width:3;stroke-linecap:round}.ping-x{justify-content:space-between;margin-left:37px;padding-top:4px}.ping-x span:only-child{margin:auto}

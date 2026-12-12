@@ -48,6 +48,28 @@ const { chromium } = require(process.env.SNM_PLAYWRIGHT || 'playwright');
                 assert.ok(info.contrast >= 3 && info.height >= 48, 'Ping line must be visible against its chart background');
             }
         }
+        if (id === 'nodeget') {
+            const series = (id, name, offsets, values) => ({id, name, kind:0, interval:10, stream:1, end:values.length,
+                points:values.map((us,i) => ({ts:now+offsets[i]*1000, state:us<0?1:0, us}))});
+            const routes = [series(7,'安徽电信',[-40,-30,-20,-10,0],[24000,26000,-1,30000,27000]),
+                series(9,'安徽移动',[-40,-20,0],[51000,47000,44000]), series(11,'本地线路',[-30,-10,0],[0,1500,2000])];
+            await page.evaluate(v => fire('snapshot',v), {site:{theme:id,showProbes:true},nodes:[{id:1,name:'Probe QA',live:{status:1,ts:now},probes:routes}],ts:now});
+            const chart = panel.locator('svg[role=img]');
+            console.log('NodeGet SVG count for 3 routes:', await chart.count());
+            assert.equal(await chart.count(),1,'all routes must share one plot');
+            const paths=chart.locator('[data-rtt]');assert.equal(await paths.count(),3);
+            const coords=d=>[...d.matchAll(/([ML])([\d.]+) ([\d.]+)/g)].map(m=>[m[1],+m[2],+m[3]]);
+            const p0=coords(await paths.nth(0).getAttribute('d')),p1=coords(await paths.nth(1).getAttribute('d'));
+            assert.deepEqual(p0.map(p=>p[0]),['M','L','M','L']);assert.equal(p0[0][1],p1[0][1]);assert.equal(p0.at(-1)[1],p1.at(-1)[1]);
+            assert.ok(Math.abs((p0[1][1]-p0[0][1])/(p1[1][1]-p1[0][1])-.5)<.01);assert.ok(p0[0][2]>p1[0][2]);
+            const chip=panel.getByRole('button',{name:/安徽移动/});await chip.click();assert.equal(await paths.count(),2);
+            await page.evaluate(v=>fire('probeDelta',v),{id:1,updates:[{id:9,stream:1,end:4,points:[{ts:now+1000,state:0,us:41000}]}]});
+            assert.equal(await chip.getAttribute('aria-pressed'),'false');assert.match(await chip.textContent(),/41.0 ms/);
+            await chip.click();assert.equal(await paths.count(),3);await page.locator('html').evaluate(e=>e.classList.remove('dark'));
+            if(process.env.SNM_PING_PREVIEW) await panel.screenshot({path:process.env.SNM_PING_PREVIEW});
+            await page.setViewportSize({width:375,height:780});assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            console.log('PASS shared time/RTT axes, timeout gaps, legend toggle, live refresh and mobile width');
+        }
         await snapshot(false, { ...route, points: samples, end: 3 });
         await panel.waitFor({ state: 'hidden' });
         assert.equal(await page.getByText('RTT-QA', { exact: true }).count(), 0);
