@@ -66,8 +66,18 @@ const { chromium } = require(process.env.SNM_PLAYWRIGHT || 'playwright');
             await page.evaluate(v=>fire('probeDelta',v),{id:1,updates:[{id:9,stream:1,end:4,points:[{ts:now+1000,state:0,us:41000}]}]});
             assert.equal(await chip.getAttribute('aria-pressed'),'false');assert.match(await chip.textContent(),/41.0 ms/);
             await chip.click();assert.equal(await paths.count(),3);await page.locator('html').evaluate(e=>e.classList.remove('dark'));
+            const markers=panel.locator('[data-latest]');
+            assert.equal(await markers.count(),3, 'each route with a last successful sample gets one endpoint');
+            assert.equal(await panel.locator('.ping-unit').count(),3);
+            assert.equal(await panel.locator('.ping-x span').count(),4);
+            // No ghost endpoint for a timeout, and a real zero RTT remains a measured value.
+            const delta=(end,state,us)=>page.evaluate(v=>fire('probeDelta',v),{id:1,updates:[{id:9,stream:1,end,points:[{ts:now+end*1000,state,us}]}]});
+            await delta(5,1,-1);assert.equal(await markers.count(),2);assert.match(await chip.textContent(),/超时/);
+            await delta(6,0,0);assert.equal(await markers.count(),3);assert.match(await chip.textContent(),/0.0 ms/);
+            await delta(7,0,45000);
             if(process.env.SNM_PING_PREVIEW) await panel.screenshot({path:process.env.SNM_PING_PREVIEW});
             await page.setViewportSize({width:375,height:780});assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+            if(process.env.SNM_PING_MOBILE) await panel.screenshot({path:process.env.SNM_PING_MOBILE});
             console.log('PASS shared time/RTT axes, timeout gaps, legend toggle, live refresh and mobile width');
         }
         await snapshot(false, { ...route, points: samples, end: 3 });
