@@ -166,13 +166,17 @@ public sealed class NodeService(
         Apply(entity, body, v, isCreate: true);
         v.ThrowIfInvalid();
 
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        if (await db.Nodes.AnyAsync(x => x.PublicName == entity.PublicName, ct)) throw ApiException.Business(409, ApiCodes.NodeNameExists, "节点名称已存在");
-        if (entity.SortOrder == 0) entity.SortOrder = (await db.Nodes.MaxAsync(x => (int?)x.SortOrder, ct) ?? 0) + 10;
-        db.Nodes.Add(entity);
-        await db.SaveChangesAsync(ct);
+        NodeRuntime node;
+        using (await writeLock.AcquireAsync(ct))
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            if (await db.Nodes.AnyAsync(x => x.PublicName == entity.PublicName, ct)) throw ApiException.Business(409, ApiCodes.NodeNameExists, "节点名称已存在");
+            if (entity.SortOrder == 0) entity.SortOrder = (await db.Nodes.MaxAsync(x => (int?)x.SortOrder, ct) ?? 0) + 10;
+            db.Nodes.Add(entity);
+            await db.SaveChangesAsync(ct);
 
-        var node = registry.Upsert(entity);
+            node = registry.Upsert(entity);
+        }
         await registry.ReloadTrafficAsync(node, ct);
         registry.RaiseNodesChanged(entity.Id);
         logger.LogInformation("Node {NodeId} ({Name}) created", entity.Id, entity.PublicName);
@@ -219,7 +223,7 @@ public sealed class NodeService(
             entity.MaintenanceUntilUtc = until; entity.UpdatedAt = now;
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
-            registry.Upsert(entity);
+            registry.TryUpdate(entity);
         }
         registry.RaiseNodesChanged(id);
         return await GetAsync(id, ct);
@@ -253,13 +257,13 @@ public sealed class NodeService(
                 {
                     ct.ThrowIfCancellationRequested();
                     SaveTrafficPolicy(db, node, oldPolicy, newPolicy, tx, ct);
-                    registry.Upsert(entity);
+                    registry.TryUpdate(entity);
                 }
             }
             else
             {
                 await db.SaveChangesAsync(ct);
-                registry.Upsert(entity);
+                registry.TryUpdate(entity);
             }
         }
         var now = DateTime.UtcNow;
@@ -267,14 +271,12 @@ public sealed class NodeService(
         if (before.IntervalMs != entity.IntervalMs && node.Connected) await PushConfigureAsync(node, ct);
         if (before.Enabled && !entity.Enabled)
         {
-            string? conn;
             lock (node.Sync)
             {
-                conn = node.ConnectionId;
                 if (node.Status == NodeStatus.Online) { node.Status = NodeStatus.Offline; node.StatusChangedAt = now; }
                 node.StateDirty = true; node.Dirty = true;
             }
-            tracker.Abort(conn);
+            tracker.AbortAllForNode(id);
         }
         if (before.ExpiresAt != entity.ExpiresAt) await alerts.EvaluateExpiryAsync(node, now, ct);
         registry.RaiseNodesChanged(id);
@@ -349,6 +351,37 @@ public sealed class NodeService(
         node.Dirty = true;
     }
 
+    /// <summary>Migrates all nodes inheriting site.timeZone so backward or forward timezone changes flush and reload existing DB buckets instead of zeroing history.</summary>
+    public async Task OnSiteTimeZoneChangedAsync(string oldTimeZoneId, string newTimeZoneId, CancellationToken ct)
+    {
+        if (string.Equals(oldTimeZoneId, newTimeZoneId, StringComparison.Ordinal)) return;
+        var migrated = new List<int>();
+        using (await writeLock.AcquireAsync(ct))
+        {
+            var candidates = registry.All.Where(n => n.Meta.TimeZoneId is null).ToList();
+            foreach (var node in candidates)
+            {
+                if (registry.Get(node.Id) is null || node.Meta.TimeZoneId is not null) continue;
+                await using var db = await dbFactory.CreateDbContextAsync(ct);
+                var entity = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(x => x.Id == node.Id, ct);
+                if (entity is null || entity.TimeZoneId is not null) continue;
+                var policy = TrafficPolicy.From(entity);
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                lock (node.Sync)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    SaveTrafficPolicy(db, node, policy, policy, tx, ct);
+                }
+                migrated.Add(node.Id);
+            }
+        }
+        if (migrated.Count > 0)
+        {
+            logger.LogInformation("Migrated traffic periods for {Count} node(s) after site.timeZone changed from {Old} to {New}", migrated.Count, oldTimeZoneId, newTimeZoneId);
+            registry.RaiseNodesChanged(migrated.ToArray());
+        }
+    }
+
     public async Task DeleteAsync(int id, CancellationToken ct)
     {
         var node = registry.Get(id) ?? throw ApiException.NodeNotFound();
@@ -364,9 +397,7 @@ public sealed class NodeService(
         await tx.CommitAsync(ct);
 
         registry.Remove(id);
-        string? conn;
-        lock (node.Sync) { conn = node.ConnectionId; }
-        tracker.Abort(conn);
+        tracker.AbortAllForNode(id);
         alerts.RemoveNode(id);
         registry.RaiseNodesChanged(id);
         logger.LogWarning("Node {NodeId} ({Name}) deleted", id, node.Meta.PublicName);
@@ -374,19 +405,24 @@ public sealed class NodeService(
 
     public async Task<(string Key, DateTime RotatedAt)> RotateKeyAsync(int id, CancellationToken ct)
     {
-        var node = registry.Get(id) ?? throw ApiException.NodeNotFound();
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var entity = await db.Nodes.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NodeNotFound();
-        var now = DateTime.UtcNow;
-        entity.AgentKey = Tokens.NewAgentKey();
-        entity.KeyRotatedAt = now;
-        entity.UpdatedAt = now;
-        await db.InstallTokens.Where(x => x.NodeId == id).ExecuteDeleteAsync(ct);
-        await db.SaveChangesAsync(ct);
-        registry.Upsert(entity);
-        string? conn;
-        lock (node.Sync) { conn = node.ConnectionId; }
-        tracker.Abort(conn);
+        _ = registry.Get(id) ?? throw ApiException.NodeNotFound();
+        Node entity;
+        DateTime now;
+        using (await writeLock.AcquireAsync(ct))
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            entity = await db.Nodes.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NodeNotFound();
+            now = DateTime.UtcNow;
+            entity.AgentKey = Tokens.NewAgentKey();
+            entity.KeyRotatedAt = now;
+            entity.UpdatedAt = now;
+            await db.InstallTokens.Where(x => x.NodeId == id).ExecuteDeleteAsync(ct);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            registry.TryUpdate(entity);
+        }
+        tracker.AbortAllForNode(id);
         logger.LogWarning("Node {NodeId} ({Name}) agent key rotated", id, entity.PublicName);
         return (entity.AgentKey, now);
     }
@@ -401,20 +437,25 @@ public sealed class NodeService(
     public async Task ReorderAsync(int[] ids, CancellationToken ct)
     {
         if (ids.Length == 0) return;
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var rows = await db.Nodes.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
-        var order = 10;
-        foreach (var id in ids)
+        int[] updatedIds;
+        using (await writeLock.AcquireAsync(ct))
         {
-            var row = rows.FirstOrDefault(x => x.Id == id);
-            if (row is null) continue;
-            row.SortOrder = order;
-            row.UpdatedAt = DateTime.UtcNow;
-            order += 10;
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var rows = await db.Nodes.Where(x => ids.Contains(x.Id)).ToListAsync(ct);
+            var order = 10;
+            foreach (var id in ids)
+            {
+                var row = rows.FirstOrDefault(x => x.Id == id);
+                if (row is null) continue;
+                row.SortOrder = order;
+                row.UpdatedAt = DateTime.UtcNow;
+                order += 10;
+            }
+            await db.SaveChangesAsync(ct);
+            foreach (var row in rows) registry.TryUpdate(row);
+            updatedIds = rows.Select(r => r.Id).ToArray();
         }
-        await db.SaveChangesAsync(ct);
-        foreach (var row in rows) registry.Upsert(row);
-        registry.RaiseNodesChanged(rows.Select(r => r.Id).ToArray());
+        registry.RaiseNodesChanged(updatedIds);
     }
 
     public async Task PushConfigureAsync(NodeRuntime node, CancellationToken ct)

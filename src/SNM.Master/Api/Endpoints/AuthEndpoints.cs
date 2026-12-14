@@ -13,6 +13,8 @@ public sealed record ProfileRequest(string? NickName, string? Avatar, string? Em
 /// <summary>Auth + vue-naive-admin compatible user/menu endpoints (docs/API.md 2).</summary>
 public static class AuthEndpoints
 {
+    public const string RefreshCookieName = "snm_refresh";
+
     /// <summary>Static menu tree consumed by the template's permission store (docs/API.md 2.7).</summary>
     public static readonly object[] MenuTree =
     [
@@ -40,16 +42,23 @@ public static class AuthEndpoints
     {
         var open = app.MapGroup("/api/auth");
 
-        open.MapPost("/login", async (LoginRequest req, HttpContext ctx, AdminUserService users, CancellationToken ct) =>
+        open.MapPost("/login", async (LoginRequest req, HttpContext ctx, AdminUserService users, SettingsService settings, CancellationToken ct) =>
         {
             var pair = await users.LoginAsync(req.Username, req.Password, ctx.UserAgent(), ctx.ClientIp(), ct);
+            SetRefreshCookie(ctx, pair.RefreshToken, settings.Snapshot.RefreshTokenDays);
             return Results.Ok(ApiResponse.Ok(TokenBody(pair)));
         }).RequireRateLimiting("login");
 
-        open.MapPost("/refresh", async (RefreshRequest req, HttpContext ctx, JwtTokenService jwt, CancellationToken ct) =>
+        open.MapPost("/refresh", async (RefreshRequest? req, HttpContext ctx, JwtTokenService jwt, SettingsService settings, CancellationToken ct) =>
         {
-            var pair = await jwt.RefreshAsync(req.RefreshToken ?? "", ctx.UserAgent(), ctx.ClientIp(), ct)
-                       ?? throw ApiException.Unauthorized(ApiCodes.RefreshInvalid, "登录已失效,请重新登录");
+            var rawRefresh = ReadRefreshToken(ctx, req?.RefreshToken);
+            var pair = await jwt.RefreshAsync(rawRefresh ?? "", ctx.UserAgent(), ctx.ClientIp(), ct);
+            if (pair is null)
+            {
+                ClearRefreshCookie(ctx);
+                throw ApiException.Unauthorized(ApiCodes.RefreshInvalid, "登录已失效,请重新登录");
+            }
+            SetRefreshCookie(ctx, pair.RefreshToken, settings.Snapshot.RefreshTokenDays);
             return Results.Ok(ApiResponse.Ok(TokenBody(pair)));
         }).RequireRateLimiting("refresh");
 
@@ -58,15 +67,18 @@ public static class AuthEndpoints
         auth.MapPost("/auth/logout", async (LogoutRequest? req, HttpContext ctx, JwtTokenService jwt, AdminUserService users, CancellationToken ct) =>
         {
             var userId = ctx.UserId();
+            var rawRefresh = ReadRefreshToken(ctx, req?.RefreshToken);
             if (req?.All == true) await users.LogoutAllAsync(userId, ct);
-            else await jwt.RevokeAsync(userId, req?.RefreshToken, all: false, ct);
+            else await jwt.RevokeAsync(userId, rawRefresh, all: false, ct);
+            ClearRefreshCookie(ctx);
             return Results.Ok(ApiResponse.Ok(new { }));
         });
 
         auth.MapPost("/auth/password", async (PasswordRequest req, HttpContext ctx, AdminUserService users, CancellationToken ct) =>
         {
-            await users.ChangePasswordAsync(ctx.UserId(), req.OldPassword, req.NewPassword, req.RefreshToken, ct);
-            return Results.Ok(ApiResponse.Ok(new { }));
+            var keepRefresh = ReadRefreshToken(ctx, req.RefreshToken);
+            var refreshed = await users.ChangePasswordAsync(ctx.UserId(), req.OldPassword, req.NewPassword, keepRefresh, ct);
+            return Results.Ok(ApiResponse.Ok(new { accessToken = refreshed.AccessToken, tokenType = "Bearer", expiresIn = refreshed.ExpiresIn }));
         });
 
         auth.MapGet("/user/detail", async (HttpContext ctx, AdminUserService users, CancellationToken ct) =>
@@ -93,4 +105,28 @@ public static class AuthEndpoints
     }
 
     private static object TokenBody(TokenPair pair) => new { accessToken = pair.AccessToken, refreshToken = pair.RefreshToken, tokenType = "Bearer", expiresIn = pair.ExpiresIn };
+
+    private static string? ReadRefreshToken(HttpContext ctx, string? bodyToken) =>
+        !string.IsNullOrWhiteSpace(bodyToken) ? bodyToken : ctx.Request.Cookies[RefreshCookieName];
+
+    private static void SetRefreshCookie(HttpContext ctx, string refreshToken, int days) =>
+        ctx.Response.Cookies.Append(RefreshCookieName, refreshToken, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = ctx.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/auth",
+            MaxAge = TimeSpan.FromDays(Math.Max(1, days)),
+            IsEssential = true,
+        });
+
+    private static void ClearRefreshCookie(HttpContext ctx) =>
+        ctx.Response.Cookies.Delete(RefreshCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            Secure = ctx.Request.IsHttps,
+            SameSite = SameSiteMode.Strict,
+            Path = "/api/auth",
+            IsEssential = true,
+        });
 }

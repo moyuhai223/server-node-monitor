@@ -9,11 +9,20 @@
 import api from '@/api'
 import { useAuthStore, usePermissionStore, useUserStore } from '@/store'
 import { getPermissions, getUserInfo } from '@/store/helper'
+import { refreshAccessToken } from '@/utils/http/refresh'
 
 const WHITE_LIST = ['/login', '/404', '/403']
 export function createPermissionGuard(router) {
   router.beforeEach(async (to) => {
     const authStore = useAuthStore()
+    if (!authStore.accessToken && !authStore.initialized) {
+      try {
+        await refreshAccessToken({ reconnectLive: false })
+      }
+      catch {
+        authStore.markInitialized()
+      }
+    }
     const token = authStore.accessToken
 
     /** 没有token */

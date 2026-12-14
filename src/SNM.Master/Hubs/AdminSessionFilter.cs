@@ -11,7 +11,8 @@ public sealed class AdminSessionFilter(AdminSessionState sessions) : IHubFilter
         var caller = context.Context;
         // JWT validation primed the version; check and enroll atomically in case logout raced the handshake.
         if (!AdminSessionState.TryReadClaims(caller.User, out var id, out var version) ||
-            !sessions.TryRegister(caller.ConnectionId, id, version, caller.Abort))
+            !AdminSessionState.TryReadExpiry(caller.User, out var expiresAt) ||
+            !sessions.TryRegister(caller.ConnectionId, id, version, expiresAt, caller.Abort))
             throw Revoked(caller);
         try { await next(context); }
         catch { sessions.Remove(caller.ConnectionId); throw; }

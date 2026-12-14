@@ -1,4 +1,4 @@
-import { useAuthStore, useLiveStore } from '@/store'
+import { useAuthStore } from '@/store'
 import { resolveResError } from './helpers'
 import { refreshAccessToken } from './refresh'
 
@@ -27,14 +27,13 @@ export function setupInterceptors(axiosInstance) {
     const { data, status, config } = error.response
     const code = data?.code ?? status
 
-    // expired access token: refresh once (single flight) and replay the request
+    // expired access token: refresh once (single flight via HttpOnly cookie) and replay the request
     const isAuthCall = /\/auth\/(login|refresh)$/.test(config?.url || '')
-    if (status === 401 && code === 401 && !isAuthCall && !config._retried && useAuthStore().refreshToken) {
+    if (status === 401 && code === 401 && !isAuthCall && !config._retried) {
       try {
         const token = await refreshAccessToken()
         config._retried = true
         config.headers.Authorization = `Bearer ${token}`
-        useLiveStore().reconnect()
         return axiosInstance(config)
       }
       catch {

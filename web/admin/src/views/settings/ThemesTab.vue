@@ -3,6 +3,9 @@
     <n-alert type="info" class="mb-12" :show-icon="false">
       当前大屏使用主题 <b>{{ activeTheme?.name || active }}</b>。上传同 ID 会升级原主题，保留选择和参数；已打开的大屏刷新即可加载新版。主题开发指南见仓库 <code>docs/THEMES.md</code>,打包命令 <code>scripts/pack-theme.sh</code>。
     </n-alert>
+    <n-alert type="warning" class="mb-12" :bordered="false">
+      安全提示：上传的大屏主题脚本与管理后台同源运行。请仅上传可信来源的主题包，或在反向代理层将公开大屏与管理后台拆分为独立域名。
+    </n-alert>
     <n-grid :cols="4" :x-gap="12" :y-gap="12" responsive="screen" item-responsive>
       <n-gi v-for="t in items" :key="t.id" span="4 s:2 l:1">
         <n-card size="small" :class="{ 'ring-2 ring-primary': t.active }" hoverable>

@@ -76,6 +76,8 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
 
     public string UserDir => options.Value.Themes.UserDir.Length > 0 ? Path.GetFullPath(options.Value.Themes.UserDir) : Path.Combine(paths.DataDir, "themes");
 
+    public long MaxUploadBytes => options.Value.Themes.MaxUploadBytes;
+
     public IReadOnlyCollection<ThemeInfo> All
     {
         get { EnsureLoaded(); return _themes.Values.OrderByDescending(t => t.BuiltIn).ThenBy(t => t.Id, StringComparer.Ordinal).ToList(); }
@@ -169,13 +171,13 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
         if (string.IsNullOrWhiteSpace(m.Name) || m.Name.Length > 64) return "name 不能为空且不超过 64 字符";
         if (m.Version is null || m.Version.Length > 32) return "version 过长";
         if (m.Sdk > SupportedSdk) return $"主题需要 SDK {m.Sdk},当前 Master 支持 {SupportedSdk}";
-        if (string.IsNullOrEmpty(m.Entry) || m.Entry.Contains("..") || m.Entry.StartsWith('/') || !m.Entry.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return "entry 必须是主题目录内的 .html 文件";
+        if (string.IsNullOrEmpty(m.Entry) || m.Entry.Contains("..") || m.Entry.Contains('\\') || m.Entry.Contains(':') || Path.IsPathRooted(m.Entry) || !m.Entry.EndsWith(".html", StringComparison.OrdinalIgnoreCase)) return "entry 必须是主题目录内的 .html 文件";
         if (!File.Exists(Path.Combine(dir, m.Entry))) return $"入口文件 {m.Entry} 不存在";
-        if (m.Preview is { Length: > 0 } && (m.Preview.Contains("..") || m.Preview.StartsWith('/'))) return "preview 路径非法";
+        if (m.Preview is { Length: > 0 } && (m.Preview.Contains("..") || m.Preview.Contains('\\') || m.Preview.Contains(':') || Path.IsPathRooted(m.Preview))) return "preview 路径非法";
         return null;
     }
 
-    /// <summary>Resolves a request path inside a theme; false for traversal or missing files.</summary>
+    /// <summary>Resolves a request path inside a theme; false for traversal, symlinks or missing files.</summary>
     public static bool TryMapFile(ThemeInfo theme, string relativePath, out string fullPath)
     {
         fullPath = "";
@@ -187,6 +189,14 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
         if (!candidate.StartsWith(root, StringComparison.Ordinal)) return false;
         if (!File.Exists(candidate)) return false;
         if (!AllowedExtensions.Contains(Path.GetExtension(candidate))) return false;
+        if ((File.GetAttributes(candidate) & FileAttributes.ReparsePoint) != 0) return false;
+        var parent = Path.GetDirectoryName(candidate);
+        var rootTrimmed = Path.TrimEndingDirectorySeparator(theme.Directory);
+        while (!string.IsNullOrEmpty(parent) && parent.Length > rootTrimmed.Length)
+        {
+            if ((File.GetAttributes(parent) & FileAttributes.ReparsePoint) != 0) return false;
+            parent = Path.GetDirectoryName(parent);
+        }
         fullPath = candidate;
         return true;
     }
@@ -213,7 +223,8 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
             var manifestEntry = archive.Entries.Where(e => e.Name == "theme.json").OrderBy(e => e.FullName.Count(c => c == '/')).FirstOrDefault()
                 ?? throw ApiException.BadRequest("主题包中没有 theme.json");
             var prefix = manifestEntry.FullName[..^"theme.json".Length];   // "" or "folder/"
-            long total = 0;
+            long actualTotal = 0;
+            var copyBuf = new byte[81920];
             foreach (var entry in archive.Entries)
             {
                 var name = entry.FullName.Replace('\\', '/');
@@ -223,14 +234,19 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
                 if (rel.Length == 0 || rel.StartsWith("__MACOSX") || Path.GetFileName(rel).StartsWith("._")) continue;
                 if (rel.Split('/').Any(seg => seg is ".." or "." or "") || rel.Contains(':')) throw ApiException.BadRequest($"非法路径: {rel}");
                 if (!AllowedExtensions.Contains(Path.GetExtension(rel))) throw ApiException.BadRequest($"不允许的文件类型: {rel}");
-                total += entry.Length;
-                if (total > maxBytes) throw ApiException.BadRequest($"解压后超过 {maxBytes / 1024 / 1024} MB");
+                if (entry.Length < 0 || entry.Length > maxBytes) throw ApiException.BadRequest($"解压后超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
                 var target = Path.GetFullPath(Path.Combine(temp, rel));
                 if (!target.StartsWith(temp + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !target.StartsWith(temp + '/', StringComparison.Ordinal)) throw ApiException.BadRequest($"非法路径: {rel}");
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 await using var src = entry.Open();
                 await using var dst = File.Create(target);
-                await src.CopyToAsync(dst, ct);
+                int read;
+                while ((read = await src.ReadAsync(copyBuf, ct)) > 0)
+                {
+                    actualTotal = checked(actualTotal + read);
+                    if (actualTotal > maxBytes) throw ApiException.BadRequest($"解压后超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
+                    await dst.WriteAsync(copyBuf.AsMemory(0, read), ct);
+                }
             }
 
             var manifest = JsonSerializer.Deserialize<ThemeManifest>(await File.ReadAllTextAsync(Path.Combine(temp, "theme.json"), ct), ManifestJson);

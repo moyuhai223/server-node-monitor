@@ -105,7 +105,7 @@
 <script setup>
 import { MeModal } from '@/components'
 import { useForm, useModal } from '@/composables'
-import { useUserStore } from '@/store'
+import { useAuthStore, useLiveStore, useUserStore } from '@/store'
 import { getUserInfo } from '@/store/helper'
 import api from './api'
 
@@ -121,7 +121,11 @@ const [pwdFormRef, pwdForm, pwdValidation] = useForm()
 
 async function handlePwdSave() {
   await pwdValidation()
-  await api.changePassword(pwdForm.value)
+  const { data } = await api.changePassword(pwdForm.value)
+  if (data?.accessToken) {
+    useAuthStore().setToken(data)
+    useLiveStore().reconnect()
+  }
   $message.success('密码修改成功')
   refreshUserInfo()
 }

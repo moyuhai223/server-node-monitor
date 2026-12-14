@@ -195,7 +195,7 @@ public sealed class TrafficConfigTests(ITestOutputHelper output)
             var tracker = new AgentConnectionTracker();
             var alerts = new AlertEngine(Factory, settings, null!, null!, registry, NullLogger<AlertEngine>.Instance);
             nodes = new NodeService(Factory, Writer, registry, settings, alerts, tracker, null!, NullLogger<NodeService>.Instance);
-            ingest = new NodeIngestService(registry, Factory, null!, settings, tracker, NullLogger<NodeIngestService>.Instance);
+            ingest = new NodeIngestService(registry, Factory, Writer, null!, settings, tracker, NullLogger<NodeIngestService>.Instance);
             Flush = new MinuteFlushService(Factory, Writer, registry, NullLogger<MinuteFlushService>.Instance);
             Heartbeat(1, 1000, 2000); Heartbeat(2, 1100, 2200);
         }

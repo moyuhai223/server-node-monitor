@@ -14,7 +14,7 @@ namespace SNM.Master.Auth;
 public sealed record TokenPair(string AccessToken, string RefreshToken, int ExpiresIn);
 
 /// <summary>HS256 access tokens + rotating refresh tokens (docs/API.md 1.4, docs/DATA.md 2.14).</summary>
-public sealed class JwtTokenService(IOptions<SnmOptions> options, SettingsService settings, IDbContextFactory<SnmDbContext> dbFactory, ILogger<JwtTokenService> logger)
+public sealed class JwtTokenService(IOptions<SnmOptions> options, SettingsService settings, IDbContextFactory<SnmDbContext> dbFactory, AdminSessionState sessions, ILogger<JwtTokenService> logger)
 {
     public const string Issuer = "snm-master";
     public const string Audience = "snm-admin";
@@ -101,8 +101,13 @@ public sealed class JwtTokenService(IOptions<SnmOptions> options, SettingsServic
             {
                 await db.RefreshTokens.Where(x => x.UserId == row.UserId && x.RevokedAt == null)
                     .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+                var userQuery = db.AdminUsers.Where(u => u.Id == row.UserId);
+                int? newVersion = null;
+                if (await userQuery.ExecuteUpdateAsync(s => s.SetProperty(u => u.TokenVersion, u => u.TokenVersion + 1), ct) > 0)
+                    newVersion = await userQuery.Select(u => u.TokenVersion).SingleAsync(ct);
                 await transaction.CommitAsync(ct);
-                logger.LogWarning("Refresh token replay for user {UserId} from {Ip}; revoked all refresh tokens", row.UserId, ip);
+                if (newVersion is { } v) sessions.ObserveVersion(row.UserId, v);
+                logger.LogWarning("Refresh token replay for user {UserId} from {Ip}; revoked all sessions and refresh tokens", row.UserId, ip);
             }
             return null;
         }

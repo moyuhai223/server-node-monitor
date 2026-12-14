@@ -29,7 +29,7 @@ internal sealed class RotationStore : IDbContextFactory<SnmDbContext>, IDisposab
         await db.SaveChangesAsync();
     }
     public JwtTokenService Service() => new(Microsoft.Extensions.Options.Options.Create(new SnmOptions { Jwt = { Secret = Tokens.RandomBase64Url() } }),
-        new SettingsService(this, NullLogger<SettingsService>.Instance), this, NullLogger<JwtTokenService>.Instance);
+        new SettingsService(this, NullLogger<SettingsService>.Instance), this, new AdminSessionState(), NullLogger<JwtTokenService>.Instance);
     public void Dispose() => File.Delete(_file);
 }
 

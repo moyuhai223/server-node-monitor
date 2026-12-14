@@ -28,17 +28,31 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
         return registry.Get(id);
     }
 
+    private bool IsAuthorizedForNode(NodeRuntime node)
+    {
+        var meta = node.Meta;
+        if (!meta.Enabled) return false;
+        var claimHash = Context.User?.FindFirstValue(AgentKeyAuthenticationHandler.KeyHashClaim);
+        return !string.IsNullOrEmpty(claimHash) && string.Equals(claimHash, Tokens.Sha256Base64(meta.AgentKey), StringComparison.Ordinal);
+    }
+
     public override Task OnConnectedAsync()
     {
         var node = CurrentNode();
         var ip = Context.GetHttpContext()?.Connection.RemoteIpAddress;
         Context.Items[RemoteIpKey] = ip;
-        if (node is null)
+        if (node is null || !IsAuthorizedForNode(node))
         {
             Context.Abort();
             return Task.CompletedTask;
         }
-        tracker.Add(Context);
+        tracker.Add(node.Id, Context);
+        // Re-check after enrolling in case disable/rotate raced with OnConnectedAsync.
+        if (!IsAuthorizedForNode(node))
+        {
+            tracker.Abort(Context.ConnectionId);
+            return Task.CompletedTask;
+        }
         logger.LogInformation("Agent connection {ConnectionId} for node {NodeId} from {Ip}", Context.ConnectionId, node.Id, ip);
         return Task.CompletedTask;
     }
@@ -55,7 +69,12 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
     public async Task<AgentConfigDto> Register(RegisterDto dto)
     {
         var now = DateTime.UtcNow;
-        var node = CurrentNode() ?? throw new HubException("node not found");
+        var node = CurrentNode();
+        if (node is null || !IsAuthorizedForNode(node))
+        {
+            Context.Abort();
+            throw new HubException("node authorization revoked");
+        }
         var ip = Context.Items.TryGetValue(RemoteIpKey, out var o) ? o as IPAddress : null;
         return await ingest.RegisterAsync(node, dto, Context, ip, now, Context.ConnectionAborted);
     }
@@ -65,7 +84,7 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
     {
         var now = DateTime.UtcNow;
         var node = CurrentNode();
-        if (node is null) { Context.Abort(); return Task.CompletedTask; }
+        if (node is null || !IsAuthorizedForNode(node)) { Context.Abort(); return Task.CompletedTask; }
         var drop = ingest.OnHeartbeat(node, dto, Context.ConnectionId, now);
         HandleDrop(node, drop);
         return Task.CompletedTask;
@@ -76,7 +95,7 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
     {
         var now = DateTime.UtcNow;
         var node = CurrentNode();
-        if (node is null) { Context.Abort(); return; }
+        if (node is null || !IsAuthorizedForNode(node)) { Context.Abort(); return; }
         var drop = await ingest.StatusAsync(node, dto, Context.ConnectionId, now, Context.ConnectionAborted);
         HandleDrop(node, drop);
     }
@@ -107,7 +126,8 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
     [HubMethodName(AgentHubMethods.GetProbes)]
     public ProbeConfigDto GetProbes()
     {
-        var node = CurrentNode() ?? throw new HubException("node not found");
+        var node = CurrentNode();
+        if (node is null || !IsAuthorizedForNode(node)) { Context.Abort(); throw new HubException("node authorization revoked"); }
         lock (node.Sync)
         {
             if (!node.Registered || node.ConnectionId != Context.ConnectionId) throw new HubException("register first");
@@ -119,7 +139,8 @@ public sealed class AgentHub(NodeRegistry registry, NodeIngestService ingest, Ag
     public Task ProbeResult(ProbeResultDto result)
     {
         var node = CurrentNode();
-        if (node is not null) probes.Accept(node, Context.ConnectionId, result, DateTime.UtcNow);
+        if (node is null || !IsAuthorizedForNode(node)) { Context.Abort(); return Task.CompletedTask; }
+        probes.Accept(node, Context.ConnectionId, result, DateTime.UtcNow);
         return Task.CompletedTask;
     }
 }

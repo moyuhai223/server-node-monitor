@@ -2,19 +2,35 @@ import { defineStore } from 'pinia'
 import api from '@/api'
 import { useLiveStore, usePermissionStore, useRouterStore, useTabStore, useUserStore } from '@/store'
 
+function clearLegacyTokenStorage() {
+  try {
+    window.localStorage.removeItem('snm_auth')
+  }
+  catch {
+    // ignore storage errors in restricted contexts
+  }
+}
+
+clearLegacyTokenStorage()
+
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     accessToken: undefined,
-    refreshToken: undefined,
+    initialized: false,
   }),
   actions: {
-    setToken({ accessToken, refreshToken }) {
+    setToken({ accessToken }) {
       this.accessToken = accessToken
-      if (refreshToken)
-        this.refreshToken = refreshToken
+      this.initialized = true
+      clearLegacyTokenStorage()
+    },
+    markInitialized() {
+      this.initialized = true
     },
     resetToken() {
-      this.$reset()
+      this.accessToken = undefined
+      this.initialized = true
+      clearLegacyTokenStorage()
     },
     toLogin() {
       const { router, route } = useRouterStore()
@@ -33,10 +49,9 @@ export const useAuthStore = defineStore('auth', {
       this.resetToken()
     },
     async logout() {
-      const refreshToken = this.refreshToken
       try {
         if (this.accessToken)
-          await api.logout({ refreshToken })
+          await api.logout({})
       }
       catch {
         // best effort
@@ -44,8 +59,5 @@ export const useAuthStore = defineStore('auth', {
       this.resetLoginState()
       this.toLogin()
     },
-  },
-  persist: {
-    key: 'snm_auth',
   },
 })

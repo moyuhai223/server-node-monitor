@@ -12,6 +12,7 @@ public sealed class NodeRegistry(IDbContextFactory<SnmDbContext> dbFactory, Sett
 {
     private readonly ConcurrentDictionary<int, NodeRuntime> _nodes = new();
     private readonly ConcurrentDictionary<string, int> _keyIndex = new(StringComparer.Ordinal);
+    private readonly Lock _mutationGate = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Completes once LoadAsync has finished; background services await it.</summary>
@@ -68,28 +69,51 @@ public sealed class NodeRegistry(IDbContextFactory<SnmDbContext> dbFactory, Sett
         _ready.TrySetResult();
     }
 
-    /// <summary>Called by NodeService after a node was created or its entity updated. Replaces Meta and re-indexes the key.</summary>
+    /// <summary>Adds a newly created node or replaces an existing entry (startup / creation / tests).</summary>
     public NodeRuntime Upsert(Node entity)
     {
-        var rt = _nodes.AddOrUpdate(entity.Id,
-            _ => new NodeRuntime(entity),
-            (_, existing) =>
+        lock (_mutationGate)
+        {
+            if (_nodes.TryGetValue(entity.Id, out var existing))
             {
-                var oldKey = existing.Meta.AgentKey;
-                if (oldKey != entity.AgentKey) _keyIndex.TryRemove(oldKey, out _);
-                existing.Meta = entity;
-                existing.Disks = NodeRuntime.ParseDisks(entity.DisksJson);
+                ReplaceMetaLocked(existing, entity);
                 return existing;
-            });
+            }
+            var created = new NodeRuntime(entity);
+            _nodes[entity.Id] = created;
+            _keyIndex[entity.AgentKey] = entity.Id;
+            return created;
+        }
+    }
+
+    /// <summary>Updates an existing node's metadata without ever resurrecting a removed node.</summary>
+    public bool TryUpdate(Node entity)
+    {
+        lock (_mutationGate)
+        {
+            if (!_nodes.TryGetValue(entity.Id, out var existing)) return false;
+            ReplaceMetaLocked(existing, entity);
+            return true;
+        }
+    }
+
+    private void ReplaceMetaLocked(NodeRuntime existing, Node entity)
+    {
+        var oldKey = existing.Meta.AgentKey;
+        if (oldKey != entity.AgentKey) _keyIndex.TryRemove(oldKey, out _);
+        existing.Meta = entity;
+        existing.Disks = NodeRuntime.ParseDisks(entity.DisksJson);
         _keyIndex[entity.AgentKey] = entity.Id;
-        return rt;
     }
 
     public NodeRuntime? Remove(int id)
     {
-        if (!_nodes.TryRemove(id, out var rt)) return null;
-        _keyIndex.TryRemove(rt.Meta.AgentKey, out _);
-        return rt;
+        lock (_mutationGate)
+        {
+            if (!_nodes.TryRemove(id, out var rt)) return null;
+            _keyIndex.TryRemove(rt.Meta.AgentKey, out _);
+            return rt;
+        }
     }
 
     /// <summary>Reloads the traffic runtime from the database (after reset-day / time zone changes made through REST).</summary>

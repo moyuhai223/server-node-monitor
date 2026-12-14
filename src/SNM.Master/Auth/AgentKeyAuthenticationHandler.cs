@@ -13,6 +13,7 @@ public sealed class AgentKeyAuthenticationHandler(
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, loggerFactory, encoder)
 {
     public const string SchemeName = "AgentKey";
+    public const string KeyHashClaim = "snm_kh";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -41,6 +42,7 @@ public sealed class AgentKeyAuthenticationHandler(
             new Claim(ClaimTypes.NameIdentifier, node.Id.ToString()),
             new Claim(ClaimTypes.Name, node.Meta.PublicName),
             new Claim(ClaimTypes.Role, "agent"),
+            new Claim(KeyHashClaim, Tokens.Sha256Base64(key)),
         ], SchemeName);
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName)));
     }

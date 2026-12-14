@@ -23,27 +23,62 @@ public static class ThemesEndpoints
 
         g.MapPost("/", async (HttpRequest request, HttpContext ctx, ThemeService themes, ILoggerFactory lf, CancellationToken ct) =>
         {
-            Stream? stream = null;
-            if (request.HasFormContentType)
-            {
-                var form = await request.ReadFormAsync(ct);
-                var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault() ?? throw ApiException.BadRequest("请上传主题 zip 包(字段名 file)");
-                if (!file.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw ApiException.BadRequest("只接受 .zip 主题包");
-                stream = file.OpenReadStream();
-            }
-            else if (request.ContentType?.Contains("zip", StringComparison.OrdinalIgnoreCase) == true || request.ContentType?.Contains("octet-stream", StringComparison.OrdinalIgnoreCase) == true)
-            {
-                stream = request.Body;
-            }
-            if (stream is null) throw ApiException.BadRequest("请以 multipart/form-data(file 字段)或 application/zip 上传主题包");
+            var maxBytes = Math.Max(1024L, themes.MaxUploadBytes);
+            if (request.ContentLength is { } cl && cl > maxBytes + 64 * 1024)
+                throw ApiException.BadRequest($"主题包不能超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
 
-            // buffer: ZipArchive needs a seekable stream
-            await using var buffer = new MemoryStream();
-            await stream.CopyToAsync(buffer, ct);
-            buffer.Position = 0;
-            var theme = await themes.InstallAsync(buffer, ct);
-            NodesEndpoints.Audit(lf, ctx, $"install theme {theme.Id} v{theme.Version}", warn: true);
-            return Results.Created($"/themes/{theme.Id}/", ApiResponse.Ok(theme.ToDto(themes.ActiveId == theme.Id)));
+            Stream? stream = null;
+            var ownsStream = false;
+            try
+            {
+                if (request.HasFormContentType)
+                {
+                    var form = await request.ReadFormAsync(ct);
+                    var file = form.Files.GetFile("file") ?? form.Files.FirstOrDefault() ?? throw ApiException.BadRequest("请上传主题 zip 包(字段名 file)");
+                    if (!file.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) throw ApiException.BadRequest("只接受 .zip 主题包");
+                    if (file.Length > maxBytes) throw ApiException.BadRequest($"主题包不能超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
+                    stream = file.OpenReadStream();
+                    ownsStream = true;
+                }
+                else if (request.ContentType?.Contains("zip", StringComparison.OrdinalIgnoreCase) == true || request.ContentType?.Contains("octet-stream", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    stream = request.Body;
+                }
+                if (stream is null) throw ApiException.BadRequest("请以 multipart/form-data(file 字段)或 application/zip 上传主题包");
+
+                // Stream to a bounded temp file instead of an unbounded MemoryStream so ZipArchive can seek safely.
+                var stagingRoot = Path.Combine(themes.UserDir, ".staging");
+                Directory.CreateDirectory(stagingRoot);
+                var uploadFile = Path.Combine(stagingRoot, "upload-" + Guid.NewGuid().ToString("N") + ".zip");
+                try
+                {
+                    await using (var tmp = new FileStream(uploadFile, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 81920, useAsync: true))
+                    {
+                        var buf = new byte[81920];
+                        long written = 0;
+                        int read;
+                        while ((read = await stream.ReadAsync(buf, ct)) > 0)
+                        {
+                            written += read;
+                            if (written > maxBytes)
+                                throw ApiException.BadRequest($"主题包不能超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
+                            await tmp.WriteAsync(buf.AsMemory(0, read), ct);
+                        }
+                        tmp.Position = 0;
+                        var theme = await themes.InstallAsync(tmp, ct);
+                        NodesEndpoints.Audit(lf, ctx, $"install theme {theme.Id} v{theme.Version}", warn: true);
+                        return Results.Created($"/themes/{theme.Id}/", ApiResponse.Ok(theme.ToDto(themes.ActiveId == theme.Id)));
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(uploadFile)) File.Delete(uploadFile); } catch { /* best effort */ }
+                }
+            }
+            finally
+            {
+                if (ownsStream && stream is not null) await stream.DisposeAsync();
+            }
         }).DisableAntiforgery();
 
         g.MapGet("/{id}/history", async (string id, ThemeService themes, CancellationToken ct) =>

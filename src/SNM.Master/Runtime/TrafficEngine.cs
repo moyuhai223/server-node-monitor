@@ -100,21 +100,26 @@ public static class TrafficEngine
         return 0;                              // counter went backwards without a reboot: drop this delta, re-baseline
     }
 
-    /// <summary>Ensures Day/Period match <paramref name="today"/>; rolls counters over when they changed.</summary>
+    /// <summary>Ensures Day/Period match <paramref name="today"/>; rolls counters over on forward transitions only.</summary>
     public static void EnsurePeriod(TrafficRuntime rt, DateOnly today, int resetDay)
     {
         var start = BillingPeriod.PeriodStart(today, resetDay);
         if (start != rt.PeriodStart)
         {
-            if (rt.PeriodStart != default)
+            // Never close and zero an active period on a backward clock or timezone jump;
+            // explicit policy/timezone edits migrate via NodeService.SaveTrafficPolicy.
+            if (rt.PeriodStart == default || start > rt.PeriodStart)
             {
-                rt.PendingClosed.Add(new ClosedPeriod(rt.PeriodStart, rt.PeriodEnd, rt.PerRx, rt.PerTx));
-                rt.PeriodChanged = true;
+                if (rt.PeriodStart != default)
+                {
+                    rt.PendingClosed.Add(new ClosedPeriod(rt.PeriodStart, rt.PeriodEnd, rt.PerRx, rt.PerTx));
+                    rt.PeriodChanged = true;
+                }
+                rt.PeriodStart = start;
+                rt.PeriodEnd = BillingPeriod.PeriodEnd(start, resetDay);
+                rt.PerRx = rt.PerTx = 0;
+                rt.Dirty = true;
             }
-            rt.PeriodStart = start;
-            rt.PeriodEnd = BillingPeriod.PeriodEnd(start, resetDay);
-            rt.PerRx = rt.PerTx = 0;
-            rt.Dirty = true;
         }
         else if (rt.PeriodEnd != BillingPeriod.PeriodEnd(start, resetDay))
         {
@@ -124,10 +129,13 @@ public static class TrafficEngine
 
         if (rt.Day != today)
         {
-            if (rt.Day != default) rt.PendingDays.Add((rt.Day, rt.DayRx, rt.DayTx));
-            rt.Day = today;
-            rt.DayRx = rt.DayTx = 0;
-            rt.Dirty = true;
+            if (rt.Day == default || today > rt.Day)
+            {
+                if (rt.Day != default) rt.PendingDays.Add((rt.Day, rt.DayRx, rt.DayTx));
+                rt.Day = today;
+                rt.DayRx = rt.DayTx = 0;
+                rt.Dirty = true;
+            }
         }
     }
 

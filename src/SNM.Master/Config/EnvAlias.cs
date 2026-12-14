@@ -19,6 +19,7 @@ public static class EnvAlias
         ("SNM_GEOIP_ENABLED", "Snm:GeoIp:Enabled"),
         ("SNM_GEOIP_BASE_URL", "Snm:GeoIp:BaseUrl"),
         ("SNM_GEOIP_DATASET", "Snm:GeoIp:Dataset"),
+        ("SNM_WEBHOOK_ALLOW_PRIVATE", "Snm:Webhook:AllowPrivate"),
         ("SNM_LOG_LEVEL", "Logging:LogLevel:Default"),
     ];
 
@@ -26,6 +27,7 @@ public static class EnvAlias
     [
         ("SNM_KNOWN_PROXIES", "Snm:KnownProxies"),
         ("SNM_KNOWN_NETWORKS", "Snm:KnownNetworks"),
+        ("SNM_WEBHOOK_ALLOWED_CIDRS", "Snm:Webhook:AllowedCidrs"),
     ];
 
     public static IEnumerable<KeyValuePair<string, string?>> Read(Func<string, string?> getEnv)

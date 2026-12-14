@@ -33,20 +33,23 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
 
     public static string NormalizeOs(string? os) => string.Equals(os, "windows", StringComparison.OrdinalIgnoreCase) ? "windows" : "linux";
 
-    /// <summary>Base URL for install links: site.publicBaseUrl, else derived from the (forwarded) request.</summary>
+    /// <summary>Base URL for install links: site.publicBaseUrl, else derived from the middleware-validated request.</summary>
     public string ResolveBaseUrl(HttpRequest request)
     {
         var configured = settings.Snapshot.PublicBaseUrl;
         if (configured.Length > 0) return configured.TrimEnd('/');
-        var proto = request.Headers["X-Forwarded-Proto"].FirstOrDefault()?.Split(',')[0].Trim();
-        var host = request.Headers["X-Forwarded-Host"].FirstOrDefault()?.Split(',')[0].Trim();
-        if (string.IsNullOrEmpty(proto)) proto = request.Scheme;
-        if (string.IsNullOrEmpty(host)) host = request.Host.Value;
-        if (string.IsNullOrEmpty(host)) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "无法推导公开地址,请先在系统设置中填写 site.publicBaseUrl");
-        var hostOnly = host.Split(':')[0].Trim('[', ']');
-        if (hostOnly is "localhost" or "127.0.0.1" or "::1" or "0.0.0.0" || (IPAddress.TryParse(hostOnly, out var ip) && !GeoIpService.IsPublic(ip)))
+        var proto = request.Scheme;
+        if (proto is not ("http" or "https"))
+            throw ApiException.Business(422, ApiCodes.StateNotAllowed, "无法推导公开地址,请先在系统设置中填写 site.publicBaseUrl");
+        var host = request.Host;
+        if (!host.HasValue || string.IsNullOrWhiteSpace(host.Host))
+            throw ApiException.Business(422, ApiCodes.StateNotAllowed, "无法推导公开地址,请先在系统设置中填写 site.publicBaseUrl");
+        var hostOnly = host.Host.Trim('[', ']');
+        if (string.Equals(hostOnly, "localhost", StringComparison.OrdinalIgnoreCase)
+            || hostOnly.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || (IPAddress.TryParse(hostOnly, out var ip) && !GeoIpService.IsPublic(ip)))
             throw ApiException.Business(422, ApiCodes.StateNotAllowed, "当前访问地址为本机/内网地址,请先在系统设置中填写 site.publicBaseUrl(探针需要能访问的公开地址)");
-        return $"{proto}://{host}";
+        return $"{proto}://{host.Value}";
     }
 
     public async Task<InstallScriptInfo> IssueAsync(int nodeId, string? os, bool renew, HttpRequest request, CancellationToken ct)
@@ -90,7 +93,7 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
         var now = DateTime.UtcNow;
         if (row is null || row.ExpiresAt <= now) return null;
         var node = registry.Get(row.NodeId);
-        if (node is null) return null;
+        if (node is null || !node.Meta.Enabled) return null;
         row.UsedCount++;
         row.LastUsedAt = now;
         row.LastUsedIp = remoteIp is { Length: <= 45 } ? remoteIp : null;

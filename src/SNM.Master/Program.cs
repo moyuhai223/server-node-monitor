@@ -97,7 +97,7 @@ builder.Services.AddHttpClient("notify", c =>
 {
     c.Timeout = TimeSpan.FromSeconds(60);
     c.DefaultRequestHeaders.UserAgent.ParseAdd($"snm-master/{AppInfo.ShortVersion}");
-});
+}).ConfigurePrimaryHttpMessageHandler(() => OutboundHttpGuard.CreateNotifyHandler(snm.Webhook));
 
 // core singletons (memory is the truth, see docs/DESIGN.md 3)
 builder.Services.AddSingleton<SettingsService>();
@@ -200,6 +200,17 @@ await using var app = builder.Build();
 
 // ---- 5. pipeline (docs/DESIGN.md 5)
 app.UseForwardedHeaders();
+app.Use(async (ctx, next) =>
+{
+    ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+    if (ctx.Request.Path.StartsWithSegments("/admin") || ctx.Request.Path.StartsWithSegments("/api"))
+    {
+        ctx.Response.Headers["X-Frame-Options"] = "DENY";
+        ctx.Response.Headers["Content-Security-Policy"] = "frame-ancestors 'none'";
+    }
+    await next();
+});
 app.UseMiddleware<ApiExceptionMiddleware>();
 app.UseStatusCodePages(async ctx =>
 {

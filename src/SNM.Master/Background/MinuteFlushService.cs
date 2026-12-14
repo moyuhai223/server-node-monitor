@@ -64,6 +64,25 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
         try
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var touchedIds = work.Select(x => x.Id)
+                .Concat(rows.Select(x => x.NodeId))
+                .Concat(probeHours.Select(x => x.NodeId))
+                .Distinct()
+                .ToArray();
+            var aliveIds = new HashSet<int>();
+            foreach (var chunk in touchedIds.Chunk(500))
+            {
+                foreach (var id in await db.Nodes.AsNoTracking().Where(x => chunk.Contains(x.Id)).Select(x => x.Id).ToListAsync(ct))
+                    aliveIds.Add(id);
+            }
+            if (aliveIds.Count < touchedIds.Length)
+            {
+                probeHours = probeHours.Where(x => aliveIds.Contains(x.NodeId)).ToList();
+                rows = rows.Where(x => aliveIds.Contains(x.NodeId)).ToList();
+                work = work.Where(x => aliveIds.Contains(x.Id)).ToList();
+                if (rows.Count == 0 && work.Count == 0 && probeHours.Count == 0) return;
+            }
+
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             foreach (var chunk in probeHours.Chunk(64)) await UpsertProbeHoursAsync(db, chunk, ct);
@@ -172,6 +191,7 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
             foreach (var row in rows) Registry.Get(row.NodeId)?.FlushQueue.Enqueue(row);
             foreach (var node in work)
             {
+                if (Registry.Get(node.Id) is null) continue;
                 lock (node.Sync) { node.Traffic.Dirty = true; node.StateDirty = true; }
             }
             if (ex is OperationCanceledException) throw;

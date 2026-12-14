@@ -7,7 +7,7 @@ namespace SNM.Master.Services;
 
 /// <summary>Reconciles persisted automatic countries after loading or refreshing GeoIP data.</summary>
 public sealed class NodeCountryService(GeoIpService geoIp, SettingsService settings,
-    IDbContextFactory<SnmDbContext> dbFactory, NodeRegistry registry)
+    IDbContextFactory<SnmDbContext> dbFactory, NodeRegistry registry, DbWriteLock? writeLock = null)
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -28,20 +28,14 @@ public sealed class NodeCountryService(GeoIpService geoIp, SettingsService setti
                 var cc = geoIp.Lookup(ip);
                 if (cc is null || cc == node.CountryCodeAuto) continue;
 
-                // Avoid replacing unrelated metadata or applying a result for an IP
-                // that changed while this refresh was in flight. Never write overrides.
+                // Serialize with other node writers and swap a fresh immutable snapshot into the registry.
+                using var _ = writeLock is null ? null : await writeLock.AcquireAsync(ct);
                 var updated = await db.Nodes.Where(n => n.Id == node.Id
                         && n.LastRemoteIp == node.LastRemoteIp && n.CountryCodeAuto == node.CountryCodeAuto)
                     .ExecuteUpdateAsync(s => s.SetProperty(n => n.CountryCodeAuto, cc), ct);
                 if (updated == 0) continue;
-                if (registry.Get(node.Id) is { } runtime)
-                {
-                    lock (runtime.Sync)
-                    {
-                        if (runtime.Meta.LastRemoteIp == node.LastRemoteIp && runtime.Meta.CountryCodeAuto == node.CountryCodeAuto)
-                            runtime.Meta.CountryCodeAuto = cc;
-                    }
-                }
+                var fresh = await db.Nodes.AsNoTracking().FirstOrDefaultAsync(n => n.Id == node.Id, ct);
+                if (fresh is not null) registry.TryUpdate(fresh);
                 changed.Add(node.Id);
             }
             return changed.Count;

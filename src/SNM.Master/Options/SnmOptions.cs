@@ -29,6 +29,7 @@ public sealed class SnmOptions
     public AdminOptions Admin { get; set; } = new();
     public JwtOptions Jwt { get; set; } = new();
     public GeoIpOptions GeoIp { get; set; } = new();
+    public WebhookOptions Webhook { get; set; } = new();
     public DevOptions Dev { get; set; } = new();
 
     public sealed class AdminOptions
@@ -54,6 +55,15 @@ public sealed class SnmOptions
         public string BaseUrl { get; set; } = DefaultBaseUrl;
         public string Dataset { get; set; } = "server-country";
         public int RefreshDays { get; set; } = 7;
+    }
+
+    public sealed class WebhookOptions
+    {
+        /// <summary>Allow outbound webhook notifications to private/loopback/link-local IPs. Default false (SSRF protection).</summary>
+        public bool AllowPrivate { get; set; }
+
+        /// <summary>Explicit CIDR ranges allowed for private/internal webhooks when AllowPrivate is false.</summary>
+        public string[] AllowedCidrs { get; set; } = [];
     }
 
     public sealed class DevOptions

@@ -148,7 +148,7 @@
 import ProbesTab from './ProbesTab.vue'
 import { NButton, NSwitch, NTag } from 'naive-ui'
 import { CURRENCIES, RULE_NAMES, TIMEZONES } from '@/constants/snm'
-import { useAuthStore, useSystemStore } from '@/store'
+import { useAuthStore, useLiveStore, useSystemStore } from '@/store'
 import { formatBytes, formatDateTime, formatDuration } from '@/utils/format'
 import ChannelFormModal from './ChannelFormModal.vue'
 import BackupsTab from './BackupsTab.vue'
@@ -259,7 +259,11 @@ const pwdRule = { required: true, validator: (_, v) => !!v && v.length >= 8 && v
 const confirmRule = { required: true, validator: (_, v) => v === pwd.value.newPassword, message: '两次输入不一致', trigger: ['blur', 'input'] }
 async function changePassword() {
   await pwdFormRef.value?.validate()
-  await api.changePassword({ oldPassword: pwd.value.oldPassword, newPassword: pwd.value.newPassword, refreshToken: authStore.refreshToken })
+  const { data } = await api.changePassword({ oldPassword: pwd.value.oldPassword, newPassword: pwd.value.newPassword })
+  if (data?.accessToken) {
+    authStore.setToken(data)
+    useLiveStore().reconnect()
+  }
   $message.success('密码已修改')
   pwd.value = { oldPassword: '', newPassword: '', confirm: '' }
 }

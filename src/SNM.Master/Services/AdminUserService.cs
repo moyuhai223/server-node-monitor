@@ -12,6 +12,7 @@ namespace SNM.Master.Services;
 public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, JwtTokenService jwt, SettingsService settings,
     AdminSessionState sessions, IOptions<SnmOptions> options, ILogger<AdminUserService> logger)
 {
+    private static readonly Lazy<string> DummyPasswordHash = new(() => PasswordHasher.Hash("snm-unknown-user-dummy-password"));
     public async Task SeedAsync(CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -61,8 +62,8 @@ public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, 
         var s = settings.Snapshot;
         if (user is null)
         {
-            // equalize timing with a real hash check
-            PasswordHasher.Verify(password, PasswordHasher.Hash("x"));
+            // equalize timing with a single PBKDF2 verify (never re-hash per attempt)
+            PasswordHasher.Verify(password, DummyPasswordHash.Value);
             logger.LogWarning("Login failed for unknown user '{User}' from {Ip}", username, ip);
             throw ApiException.Business(400, ApiCodes.LoginFailed, "用户名或密码错误");
         }
@@ -99,20 +100,29 @@ public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, 
         return await db.AdminUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, ct);
     }
 
-    public async Task ChangePasswordAsync(int id, string? oldPassword, string? newPassword, string? keepRefreshToken, CancellationToken ct)
+    public async Task<(string AccessToken, int ExpiresIn)> ChangePasswordAsync(int id, string? oldPassword, string? newPassword, string? keepRefreshToken, CancellationToken ct)
     {
         var v = new Validator();
         v.When(string.IsNullOrEmpty(oldPassword), "oldPassword", "不能为空");
         v.When(newPassword is null || newPassword.Length < 8 || newPassword.Length > 64, "newPassword", "长度必须在 8–64 之间");
         v.ThrowIfInvalid();
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var user = await db.AdminUsers.FirstOrDefaultAsync(u => u.Id == id, ct) ?? throw ApiException.Unauthorized(401, "用户不存在");
         if (!PasswordHasher.Verify(oldPassword!, user.PasswordHash)) throw ApiException.Business(400, ApiCodes.OldPasswordWrong, "旧密码错误");
+        var now = DateTime.UtcNow;
         user.PasswordHash = PasswordHasher.Hash(newPassword!);
-        user.PasswordChangedAt = DateTime.UtcNow;
+        user.PasswordChangedAt = now;
+        user.TokenVersion++;
+        var keepHash = string.IsNullOrWhiteSpace(keepRefreshToken) ? "" : Tokens.Sha256Base64(keepRefreshToken);
+        await db.RefreshTokens.Where(x => x.UserId == id && x.RevokedAt == null && x.TokenHash != keepHash)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
         await db.SaveChangesAsync(ct);
-        await jwt.RevokeOthersAsync(id, keepRefreshToken, ct);
-        logger.LogWarning("User '{User}' changed the password", user.Username);
+        await tx.CommitAsync(CancellationToken.None);
+        sessions.ObserveVersion(user.Id, user.TokenVersion);
+        var access = jwt.CreateAccessToken(user, out var expiresIn);
+        logger.LogWarning("User '{User}' changed the password; invalidated prior access tokens and other sessions", user.Username);
+        return (access, expiresIn);
     }
 
     /// <summary>logout all: revoke every refresh token and invalidate outstanding access tokens.</summary>

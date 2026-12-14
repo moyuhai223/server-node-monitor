@@ -239,7 +239,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return new DeliveryResult(false, 0, ex.Message, (int)sw.ElapsedMilliseconds, null);
+            return new DeliveryResult(false, 0, OutboundHttpGuard.ScrubSecrets(ex.Message), (int)sw.ElapsedMilliseconds, null);
         }
     }
 
@@ -265,9 +265,12 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         var http = httpFactory.CreateClient("notify");
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(20));
-        using var resp = await http.PostAsync($"https://api.telegram.org/bot{cfg.BotToken}/sendMessage",
-            new StringContent(JsonSerializer.Serialize(payload, JsonOpts), Encoding.UTF8, "application/json"), cts.Token);
-        var body = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"https://api.telegram.org/bot{cfg.BotToken}/sendMessage")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload, JsonOpts), Encoding.UTF8, "application/json"),
+        };
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        var body = await OutboundHttpGuard.ReadBoundedAsync(resp.Content, OutboundHttpGuard.MaxResponseBytes, cts.Token);
         var ok = resp.IsSuccessStatusCode && body.Contains("\"ok\":true", StringComparison.Ordinal);
         return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : Truncate(body), (int)sw.ElapsedMilliseconds, Truncate(body));
     }
@@ -347,14 +350,14 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         {
             foreach (var (k, v) in cfg.Headers.Take(10))
             {
-                if (string.Equals(k, "Content-Type", StringComparison.OrdinalIgnoreCase)) continue;
+                if (OutboundHttpGuard.IsBlockedWebhookHeader(k) || OutboundHttpGuard.HasHeaderLineBreak(v)) continue;
                 req.Headers.TryAddWithoutValidation(k, v);
             }
         }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(cfg.TimeoutSec, 3, 60)));
-        using var resp = await http.SendAsync(req, cts.Token);
-        var respBody = await resp.Content.ReadAsStringAsync(cts.Token);
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
+        var respBody = await OutboundHttpGuard.ReadBoundedAsync(resp.Content, OutboundHttpGuard.MaxResponseBytes, cts.Token);
         var ok = resp.IsSuccessStatusCode;
         return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : $"HTTP {(int)resp.StatusCode}: {Truncate(respBody)}", (int)sw.ElapsedMilliseconds, Truncate(respBody));
     }
@@ -400,7 +403,18 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
                 var v = t.GetValue<string>();
                 node["botToken"] = v.Length > 6 ? v[..4] + "****" : "****";
             }
-            if (type == ChannelTypes.Webhook && node["secret"] is { } sec && !string.IsNullOrEmpty(sec.GetValue<string>())) node["secret"] = "****";
+            if (type == ChannelTypes.Webhook)
+            {
+                if (node["secret"] is { } sec && !string.IsNullOrEmpty(sec.GetValue<string>())) node["secret"] = "****";
+                if (node["headers"] is System.Text.Json.Nodes.JsonObject hdrs)
+                {
+                    foreach (var key in hdrs.Select(kv => kv.Key).ToArray())
+                    {
+                        var val = hdrs[key]?.GetValue<string>();
+                        if (!string.IsNullOrEmpty(val)) hdrs[key] = "****";
+                    }
+                }
+            }
             return node.ToJsonString();
         }
         catch (JsonException)

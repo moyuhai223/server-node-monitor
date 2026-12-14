@@ -2,10 +2,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using SNM.Master.Alerting;
 using SNM.Master.Background;
 using SNM.Master.Data;
 using SNM.Master.Data.Entities;
+using SNM.Master.Options;
 using SNM.Master.Services;
 
 namespace SNM.Master.Api.Endpoints;
@@ -26,8 +28,11 @@ public static class SettingsEndpoints
             var flat = SettingsService.Flatten(body);
             if (flat.Count == 0) throw ApiException.BadRequest("没有可更新的设置项");
             var before = settings.Snapshot.StatusIntervalSec;
+            var beforeTz = settings.Snapshot.TimeZoneId;
             var errors = await settings.UpdateAsync(flat, ct);
             if (errors.Count > 0) throw ApiException.Validation(errors.GroupBy(e => e.Key).ToDictionary(g2 => g2.Key, g2 => g2.Select(e => e.Message).ToArray()));
+            if (!string.Equals(beforeTz, settings.Snapshot.TimeZoneId, StringComparison.Ordinal))
+                await nodes.OnSiteTimeZoneChangedAsync(beforeTz, settings.Snapshot.TimeZoneId, ct);
             if (before != settings.Snapshot.StatusIntervalSec) await nodes.PushConfigureAllAsync(ct);
             NodesEndpoints.Audit(lf, ctx, $"update settings: {string.Join(", ", flat.Keys)}");
             return Results.Ok(ApiResponse.Ok(Export(settings, geoIp)));
@@ -41,11 +46,11 @@ public static class SettingsEndpoints
             return Results.Ok(ApiResponse.Ok(rows.Select(ToDto).ToArray()));
         });
 
-        g.MapPost("/channels", async (JsonElement body, HttpContext ctx, IDbContextFactory<SnmDbContext> dbFactory, ILoggerFactory lf, CancellationToken ct) =>
+        g.MapPost("/channels", async (JsonElement body, HttpContext ctx, IDbContextFactory<SnmDbContext> dbFactory, IOptions<SnmOptions> opts, ILoggerFactory lf, CancellationToken ct) =>
         {
             var now = DateTime.UtcNow;
             var ch = new NotificationChannel { CreatedAt = now, UpdatedAt = now };
-            Apply(ch, body, isCreate: true);
+            Apply(ch, body, isCreate: true, opts.Value.Webhook);
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             db.NotificationChannels.Add(ch);
             await db.SaveChangesAsync(ct);
@@ -53,11 +58,11 @@ public static class SettingsEndpoints
             return Results.Created($"/api/settings/channels/{ch.Id}", ApiResponse.Ok(ToDto(ch)));
         });
 
-        g.MapPatch("/channels/{id:int}", async (int id, JsonElement body, HttpContext ctx, IDbContextFactory<SnmDbContext> dbFactory, ILoggerFactory lf, CancellationToken ct) =>
+        g.MapPatch("/channels/{id:int}", async (int id, JsonElement body, HttpContext ctx, IDbContextFactory<SnmDbContext> dbFactory, IOptions<SnmOptions> opts, ILoggerFactory lf, CancellationToken ct) =>
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var ch = await db.NotificationChannels.FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw ApiException.NotFound("渠道不存在");
-            Apply(ch, body, isCreate: false);
+            Apply(ch, body, isCreate: false, opts.Value.Webhook);
             ch.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
             NodesEndpoints.Audit(lf, ctx, $"update channel {id}");
@@ -83,20 +88,23 @@ public static class SettingsEndpoints
             return TestResult(await dispatcher.TestAsync(ch, ct));
         });
 
-        g.MapPost("/channels/test", async (JsonElement body, IDbContextFactory<SnmDbContext> dbFactory, NotificationDispatcher dispatcher, CancellationToken ct) =>
+        g.MapPost("/channels/test", async (JsonElement body, HttpContext ctx, IDbContextFactory<SnmDbContext> dbFactory, NotificationDispatcher dispatcher, IOptions<SnmOptions> opts, ILoggerFactory lf, CancellationToken ct) =>
         {
             var ch = new NotificationChannel();
             var editing = false;
+            int? sourceId = null;
             if (body.ValueKind == JsonValueKind.Object && body.TryGetProperty("id", out var idValue))
             {
                 if (idValue.ValueKind != JsonValueKind.Number || !idValue.TryGetInt32(out var id) || id <= 0) throw ApiException.BadRequest("渠道 ID 无效");
                 await using var db = await dbFactory.CreateDbContextAsync(ct);
                 ch = await db.NotificationChannels.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw ApiException.NotFound("渠道不存在");
                 editing = true;
+                sourceId = id;
             }
-            Apply(ch, body, isCreate: !editing);
-            // A draft may reuse stored secrets, but must not change the saved channel or its delivery status.
+            Apply(ch, body, isCreate: !editing, opts.Value.Webhook);
+            // A draft may reuse stored secrets only when its URL has not changed, and must not change the saved channel.
             ch.Id = 0;
+            NodesEndpoints.Audit(lf, ctx, $"test channel draft ({ch.Type}, source={sourceId?.ToString() ?? "new"})");
             return TestResult(await dispatcher.TestAsync(ch, ct));
         });
 
@@ -173,7 +181,7 @@ public static class SettingsEndpoints
         lastTestAt = c.LastTestAt, lastSuccessAt = c.LastSuccessAt, lastError = c.LastError, createdAt = c.CreatedAt, updatedAt = c.UpdatedAt,
     };
 
-    private static void Apply(NotificationChannel ch, JsonElement body, bool isCreate)
+    private static void Apply(NotificationChannel ch, JsonElement body, bool isCreate, SnmOptions.WebhookOptions webhookOptions)
     {
         var v = new Validator();
         if (body.ValueKind != JsonValueKind.Object) { v.Add("body", "请求体必须是 JSON 对象"); v.ThrowIfInvalid(); }
@@ -232,7 +240,10 @@ public static class SettingsEndpoints
         else if (ch.Type == ChannelTypes.Webhook)
         {
             var url = final["url"]?.GetValue<string>() ?? "";
-            v.When(!(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"), "config.url", "须为 http(s) 地址");
+            if (!(Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https"))
+                v.Add("config.url", "须为 http(s) 地址");
+            else if (!OutboundHttpGuard.IsUrlHostAllowed(u, webhookOptions))
+                v.Add("config.url", "目标地址不允许访问非公网或保留网段 IP");
         }
         v.ThrowIfInvalid();
     }
@@ -262,6 +273,8 @@ public static class SettingsEndpoints
 
     private static void ApplyWebhook(JsonObject cfg, JsonElement input, Validator v)
     {
+        var previousUrl = cfg["url"]?.GetValue<string>() ?? "";
+        var previousHeaders = cfg["headers"] as JsonObject;
         if (input.TryGetProperty("contentType", out var contentType))
         {
             var value = contentType.ValueKind == JsonValueKind.String ? contentType.GetString()!.Trim().ToLowerInvariant() : "";
@@ -270,6 +283,15 @@ public static class SettingsEndpoints
         }
         cfg["contentType"] ??= "application/json";
         if (input.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String) cfg["url"] = url.GetString()!.Trim();
+        var nextUrl = cfg["url"]?.GetValue<string>() ?? "";
+        var urlChanged = !string.IsNullOrEmpty(previousUrl) && !string.Equals(previousUrl, nextUrl, StringComparison.Ordinal);
+        if (urlChanged)
+        {
+            // Never carry stored signing secrets or auth headers across a URL change.
+            cfg.Remove("secret");
+            cfg.Remove("headers");
+            previousHeaders = null;
+        }
         if (input.TryGetProperty("method", out var m) && m.ValueKind == JsonValueKind.String)
         {
             var method = m.GetString()!.ToUpperInvariant();
@@ -290,9 +312,18 @@ public static class SettingsEndpoints
                 foreach (var p in h.EnumerateObject())
                 {
                     if (++count > 10) { v.Add("config.headers", "最多 10 项"); break; }
-                    if (p.Value.ValueKind != JsonValueKind.String || p.Name.Length == 0 || p.Name.Length > 64 || string.Equals(p.Name, "Content-Type", StringComparison.OrdinalIgnoreCase))
+                    if (p.Value.ValueKind != JsonValueKind.String || OutboundHttpGuard.IsBlockedWebhookHeader(p.Name))
                     { v.Add("config.headers", $"非法的请求头 {p.Name}"); continue; }
-                    headers[p.Name] = p.Value.GetString();
+                    var rawVal = p.Value.GetString() ?? "";
+                    if (OutboundHttpGuard.HasHeaderLineBreak(rawVal))
+                    { v.Add("config.headers", $"请求头值非法 {p.Name}"); continue; }
+                    if (rawVal == "****")
+                    {
+                        if (previousHeaders is not null && previousHeaders.TryGetPropertyValue(p.Name, out var prevNode) && prevNode is not null)
+                            headers[p.Name] = prevNode.GetValue<string>();
+                        continue;
+                    }
+                    headers[p.Name] = rawVal;
                 }
                 cfg["headers"] = headers;
             }

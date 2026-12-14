@@ -5,6 +5,7 @@ import { createClient, fmt } from '/vendor/snm-client.js';
 const client = createClient({ theme: 'minimal' });
 const $ = (id) => document.getElementById(id);
 const rows = $('rows');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function bar(pct) {
   const p = Math.min(100, Math.max(0, pct || 0));
@@ -17,7 +18,7 @@ function row(node, now) {
   const status = l.online ? '<span class="dot online"></span>在线' : l.offline ? `<span class="dot offline"></span>离线 ${fmt.duration((now - l.ts) / 1000)}` : '<span class="dot"></span>等待上报';
   const traffic = node.tLimit > 0 ? `${fmt.bytes(l.tUsed)} / ${fmt.bytes(node.tLimit)} (${(l.trafficPct || 0).toFixed(0)}%)` : fmt.bytes(l.tUsed);
   return `<tr class="${l.online ? '' : 'offline'}" data-id="${node.id}">
-    <td class="name"><span class="cc" title="${fmt.country(node.cc)}">${fmt.flag(node.cc)}</span>${node.name}</td>
+    <td class="name"><span class="cc" title="${esc(fmt.country(node.cc))}">${fmt.flag(node.cc)}</span>${esc(node.name)}</td>
     <td>${status}</td>
     <td>${bar(l.cpuPct)}</td>
     <td>${bar(l.memPct)}</td>
