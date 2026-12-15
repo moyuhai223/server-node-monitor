@@ -57,8 +57,15 @@ internal static class BinaryMessageParser
             throw new FormatException("Messages over 2GB in size are not supported.");
         }
 
+        if (length > (uint)ProtocolConstants.MaxHubMessageBytes)
+        {
+            throw new InvalidDataException($"Message length {length} exceeds the protocol limit {ProtocolConstants.MaxHubMessageBytes}.");
+        }
+
+        var totalBytes = (long)length + numBytes;
+
         // We don't have enough data
-        if (buffer.Length < length + numBytes)
+        if (buffer.Length < totalBytes)
         {
             payload = default;
             return false;
@@ -68,7 +75,7 @@ internal static class BinaryMessageParser
         payload = buffer.Slice(numBytes, (int)length);
 
         // Skip the payload
-        buffer = buffer.Slice(numBytes + (int)length);
+        buffer = buffer.Slice(totalBytes);
         return true;
     }
 

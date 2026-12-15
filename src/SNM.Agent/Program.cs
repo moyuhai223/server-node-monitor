@@ -58,7 +58,7 @@ internal static class Program
         using var sigInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx => { ctx.Cancel = true; cts.Cancel(); });
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
 
-        AgentLog.Info($"snm-agent {Version} starting: server={opts.Server} key={MaskKey(opts.Key)} proxy={opts.Proxy ?? "(system)"} interval={opts.IntervalMs}ms transport={opts.Transport} netIf={(opts.NetIf is null ? "auto" : string.Join(',', opts.NetIf))} disks={(opts.DiskInclude is null ? "auto" : string.Join(',', opts.DiskInclude))}");
+        AgentLog.Info($"snm-agent {Version} starting: server={opts.Server} key={MaskKey(opts.Key)} proxy={ProxyParser.Mask(opts.Proxy)} interval={opts.IntervalMs}ms transport={opts.Transport} netIf={(opts.NetIf is null ? "auto" : string.Join(',', opts.NetIf))} disks={(opts.DiskInclude is null ? "auto" : string.Join(',', opts.DiskInclude))}");
         var session = new AgentSession(opts, sampler);
         await session.RunForeverAsync(cts.Token);
         AgentLog.Info("snm-agent stopped");

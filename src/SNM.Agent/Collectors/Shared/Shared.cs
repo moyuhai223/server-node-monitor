@@ -77,7 +77,7 @@ internal sealed class IpDiscovery : IIpDiscovery
 
         foreach (var nic in nics)
         {
-            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            if (!IsInterfaceStatusUsable(nic.OperationalStatus, OperatingSystem.IsLinux()) || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
             if (OperatingSystem.IsLinux() && NicFilter.IsExcludedForIps(nic.Name)) continue;
             IPInterfaceProperties props;
             try { props = nic.GetIPProperties(); } catch (NetworkInformationException) { continue; }
@@ -106,6 +106,9 @@ internal sealed class IpDiscovery : IIpDiscovery
         var ordered = all.OrderBy(a => LooksPrivate(a) ? 1 : 0).ThenBy(a => all.IndexOf(a)).Take(ProtocolConstants.MaxIps).ToList();
         return ordered.OrderBy(a => a.Contains(':') ? 1 : 0).ThenBy(a => a, StringComparer.Ordinal).ToArray();
     }
+
+    internal static bool IsInterfaceStatusUsable(OperationalStatus status, bool isLinux) =>
+        status == OperationalStatus.Up || (isLinux && status == OperationalStatus.Unknown);
 
     public static bool IsReportable(IPAddress ip)
     {
@@ -138,21 +141,26 @@ internal static class DiskFilter
 {
     private static readonly HashSet<string> FsWhitelist = new(StringComparer.Ordinal)
     {
-        "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "ntfs", "ntfs3", "vfat", "exfat", "fuseblk", "ufs", "hfsplus",
+        "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "jfs", "reiserfs", "bcachefs", "ntfs", "ntfs3", "vfat", "exfat", "fuseblk", "ufs", "hfsplus", "overlay",
     };
 
-    private static readonly string[] ExcludedMountPrefixes = ["/snap/", "/var/lib/docker/", "/var/lib/containers/", "/run/", "/proc", "/sys", "/dev"];
+    private static readonly string[] ExcludedMountRoots = ["/snap", "/var/lib/docker", "/var/lib/containers", "/run", "/proc", "/sys", "/dev"];
 
     public static bool IsCounted(string mount, string fsType)
     {
         if (!FsWhitelist.Contains(fsType)) return false;
         if (mount == "/boot/efi") return false;
-        foreach (var p in ExcludedMountPrefixes)
+        foreach (var root in ExcludedMountRoots)
         {
-            if (mount.StartsWith(p, StringComparison.Ordinal)) return false;
+            if (IsUnderMountRoot(mount, root)) return false;
         }
         return true;
     }
+
+    private static bool IsUnderMountRoot(string mount, string root) =>
+        mount.Length >= root.Length
+        && mount.StartsWith(root, StringComparison.Ordinal)
+        && (mount.Length == root.Length || mount[root.Length] == '/');
 
     /// <summary>Decodes /proc/mounts octal escapes (\040 = space).</summary>
     public static string DecodeMountPath(string s)

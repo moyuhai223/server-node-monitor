@@ -75,23 +75,22 @@ internal sealed class SampleBuilder(ICollectorSet c)
         }
     }
 
-    /// <summary>Returns a status report when the IP/mount set changed or the periodic report is due; null otherwise.</summary>
-    public StatusReportDto? BuildStatusIfNeeded(bool due)
+    internal readonly record struct PendingStatus(StatusReportDto Report, string[] Ips, DiskInfoDto[] Inventory, string NetIfs);
+
+    /// <summary>Prepares a status report without committing inventory/IP baselines until the caller confirms delivery.</summary>
+    public PendingStatus? PrepareStatusIfNeeded(bool due)
     {
         var ips = c.Ips.Discover();
         var inventory = c.Disk.Inventory();
-        var net = c.Net.Sample();
-        var netIfs = string.Join(',', net.Interfaces);
         lock (_sync)
         {
+            var net = c.Net.Sample();
+            var netIfs = string.Join(',', net.Interfaces);
             var ipsChanged = !ips.SequenceEqual(_ips, StringComparer.Ordinal);
             var disksChanged = !DisksEqual(inventory, _inventory);
             var netChanged = netIfs != _netIfs;
             if (!due && !ipsChanged && !disksChanged && !netChanged) return null;
-            _ips = ips;
-            _inventory = inventory;
-            _netIfs = netIfs;
-            return new StatusReportDto
+            var report = new StatusReportDto
             {
                 Ips = ips,
                 Disks = inventory,
@@ -100,7 +99,27 @@ internal sealed class SampleBuilder(ICollectorSet c)
                 NetIfs = Clip(netIfs, ProtocolConstants.MaxStringChars),
                 MemTotalMb = c.Memory.Sample().TotalMb,
             };
+            return new PendingStatus(report, ips, inventory, netIfs);
         }
+    }
+
+    public void CommitStatus(PendingStatus pending)
+    {
+        lock (_sync)
+        {
+            _ips = pending.Ips;
+            _inventory = pending.Inventory;
+            _netIfs = pending.NetIfs;
+        }
+    }
+
+    /// <summary>Returns a status report when the IP/mount set changed or the periodic report is due; null otherwise.</summary>
+    public StatusReportDto? BuildStatusIfNeeded(bool due)
+    {
+        var pending = PrepareStatusIfNeeded(due);
+        if (pending is null) return null;
+        CommitStatus(pending.Value);
+        return pending.Value.Report;
     }
 
     public StatusReportDto BuildStatusNow()

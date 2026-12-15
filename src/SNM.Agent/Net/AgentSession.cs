@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
+using System.Net.WebSockets;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -101,6 +102,12 @@ internal sealed class AgentSession(CliOptions opts, SampleBuilder sampler)
                     AgentLog.Warn($"master rejected the agent key ({(int)ex.StatusCode.Value}); check --key / node enabled state");
                 }
             }
+            catch (WebSocketException ex) when (IsAuthRejectedWebSocketException(ex))
+            {
+                lastError = ex.Message;
+                kind = FailureKind.AuthRejected;
+                AgentLog.Warn($"master rejected the agent key over WebSocket ({ex.Message}); check --key / node enabled state");
+            }
             catch (HubException ex) when (ex.Message.Contains("protocol version", StringComparison.OrdinalIgnoreCase))
             {
                 lastError = ex.Message;
@@ -121,10 +128,28 @@ internal sealed class AgentSession(CliOptions opts, SampleBuilder sampler)
 
             if (ct.IsCancellationRequested) break;
             var delay = _backoff.Next(kind);
-            AgentLog.Info($"disconnected ({lastError ?? "unknown"}); reconnecting in {delay.TotalSeconds:F1}s (attempt {_backoff.Attempt})");
-            if (!_backoff.ShouldLog) AgentLog.Debug("(further reconnect attempts are logged once every 10 tries)");
+            if (_backoff.ShouldLog)
+            {
+                AgentLog.Info($"disconnected ({lastError ?? "unknown"}); reconnecting in {delay.TotalSeconds:F1}s (attempt {_backoff.Attempt})");
+                if (_backoff.Attempt == 10) AgentLog.Info("further reconnect attempts will be logged once every 10 tries");
+            }
+            else
+            {
+                AgentLog.Debug($"disconnected ({lastError ?? "unknown"}); reconnecting in {delay.TotalSeconds:F1}s (attempt {_backoff.Attempt})");
+            }
             try { await Task.Delay(delay, ct); } catch (OperationCanceledException) { break; }
         }
+    }
+
+    internal static bool IsAuthRejectedWebSocketException(WebSocketException ex)
+    {
+        if (ex.InnerException is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden })
+            return true;
+        var msg = ex.Message;
+        return msg.Contains("'401'", StringComparison.Ordinal)
+            || msg.Contains("'403'", StringComparison.Ordinal)
+            || msg.Contains(" 401 ", StringComparison.Ordinal)
+            || msg.Contains(" 403 ", StringComparison.Ordinal);
     }
 
     private HubConnection BuildConnection()
@@ -210,14 +235,15 @@ internal sealed class AgentSession(CliOptions opts, SampleBuilder sampler)
         while (!ct.IsCancellationRequested)
         {
             await Task.Delay(TimeSpan.FromSeconds(60), ct);
-            var due = Stopwatch.GetElapsedTime(lastSent).TotalSeconds >= _statusIntervalSec;
-            var status = sampler.BuildStatusIfNeeded(due);
-            if (status is null) continue;
+            var due = Stopwatch.GetElapsedTime(lastSent).TotalSeconds >= _statusIntervalSec - 0.5;
+            var pending = sampler.PrepareStatusIfNeeded(due);
+            if (pending is null) continue;
             using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             sendCts.CancelAfter(TimeSpan.FromSeconds(10));
-            await conn.SendAsync(AgentHubMethods.ReportStatus, status, sendCts.Token);
+            await conn.SendAsync(AgentHubMethods.ReportStatus, pending.Value.Report, sendCts.Token);
+            sampler.CommitStatus(pending.Value);
             lastSent = Stopwatch.GetTimestamp();
-            AgentLog.Debug($"status sent: ips={status.Ips?.Length ?? 0} disks={status.Disks?.Length ?? 0} procs={status.ProcCount}");
+            AgentLog.Debug($"status sent: ips={pending.Value.Report.Ips?.Length ?? 0} disks={pending.Value.Report.Disks?.Length ?? 0} procs={pending.Value.Report.ProcCount}");
         }
     }
 }

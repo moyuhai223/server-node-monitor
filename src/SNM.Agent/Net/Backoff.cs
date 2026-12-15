@@ -51,4 +51,15 @@ internal static class ProxyParser
         }
         return proxy;
     }
+
+    /// <summary>Formats a proxy URL for logs without exposing userinfo credentials.</summary>
+    public static string Mask(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "(system)";
+        if (string.Equals(value, "none", StringComparison.OrdinalIgnoreCase)) return "none";
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri)) return "(invalid)";
+        if (uri.UserInfo.Length == 0) return value;
+        var clean = new UriBuilder(uri) { UserName = "", Password = "" }.Uri;
+        return clean.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.Unescaped).TrimEnd('/');
+    }
 }

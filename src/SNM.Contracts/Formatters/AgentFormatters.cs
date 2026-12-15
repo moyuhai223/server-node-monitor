@@ -57,9 +57,9 @@ internal static class MsgPack
     public static int ReadArrayHeaderChecked(ref MessagePackReader r)
     {
         var n = r.ReadArrayHeader();
-        if (n > ProtocolConstants.MaxArrayHeader)
+        if ((uint)n > ProtocolConstants.MaxArrayHeader)
         {
-            throw new InvalidDataException($"Array header {n} exceeds the protocol limit {ProtocolConstants.MaxArrayHeader}.");
+            throw new InvalidDataException($"Array header {(uint)n} exceeds the protocol limit {ProtocolConstants.MaxArrayHeader}.");
         }
         return n;
     }

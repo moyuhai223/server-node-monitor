@@ -262,7 +262,7 @@ internal sealed class WindowsSystemInfo : ISystemInfo
             foreach (var p in procs) p.Dispose();
             return (ushort)Math.Min(n, ushort.MaxValue);
         }
-        catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException)
+        catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException or System.ComponentModel.Win32Exception)
         {
             return 0;
         }

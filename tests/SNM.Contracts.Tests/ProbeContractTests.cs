@@ -16,7 +16,8 @@ public class ProbeContractTests
         Assert.Equal(MessagePackSerializer.Serialize(dto), buffer.WrittenSpan.ToArray());
         var reader = new MessagePackReader(buffer.WrittenMemory);
         var decoded = ProbeConfigDtoFormatter.Read(ref reader);
-        Assert.Equal("example.com", Assert.Single(decoded.Targets).Address);
+        Assert.NotNull(decoded);
+        Assert.Equal("example.com", Assert.Single(decoded!.Targets).Address);
         Assert.Equal(2000, decoded.Targets[0].TimeoutMs);
     }
 
@@ -33,7 +34,8 @@ public class ProbeContractTests
         Assert.Equal(MessagePackSerializer.Serialize(dto), buffer.WrittenSpan.ToArray());
         var reader = new MessagePackReader(buffer.WrittenMemory);
         var decoded = ProbeResultDtoFormatter.Read(ref reader);
-        Assert.Equal(us, decoded.Microseconds); Assert.Equal(status, decoded.Status);
+        Assert.NotNull(decoded);
+        Assert.Equal(us, decoded!.Microseconds); Assert.Equal(status, decoded.Status);
     }
 
     [Fact]
@@ -42,11 +44,11 @@ public class ProbeContractTests
         var buffer = new ArrayBufferWriter<byte>(); var writer = new MessagePackWriter(buffer);
         writer.WriteArrayHeader(1); writer.Write(42); writer.Flush();
         var reader = new MessagePackReader(buffer.WrittenMemory);
-        Assert.Equal(-1, ProbeResultDtoFormatter.Read(ref reader).Microseconds);
+        Assert.Equal(-1, ProbeResultDtoFormatter.Read(ref reader)!.Microseconds);
         buffer = new ArrayBufferWriter<byte>(); writer = new MessagePackWriter(buffer);
         writer.WriteArrayHeader(5); writer.Write(42); writer.Write("rev"); writer.Write((byte)0); writer.Write(12); writer.Write("future"); writer.Flush();
         reader = new MessagePackReader(buffer.WrittenMemory);
-        Assert.Equal(12, ProbeResultDtoFormatter.Read(ref reader).Microseconds); Assert.True(reader.End);
+        Assert.Equal(12, ProbeResultDtoFormatter.Read(ref reader)!.Microseconds); Assert.True(reader.End);
         buffer = new ArrayBufferWriter<byte>(); writer = new MessagePackWriter(buffer);
         writer.WriteArrayHeader(1); writer.WriteArrayHeader(17);
         for (var i = 0; i < 17; i++) writer.WriteNil();

@@ -68,7 +68,7 @@ internal sealed class ProcMemInfoSampler(ErrorThrottle throttle) : IMemorySample
     {
         try
         {
-            _last = Parse(File.ReadLines("/proc/meminfo"));
+            _last = LinuxCgroup.ApplyCurrentMemoryLimit(Parse(File.ReadLines("/proc/meminfo")));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -178,6 +178,7 @@ internal sealed class ProcNetDevSampler(string[]? explicitIfs, ErrorThrottle thr
         try
         {
             if (Directory.Exists(sys + "/master") || File.Exists(sys + "/master")) return false;   // bond/team member
+            if (IsSubInterfaceOfCountedLower(sys)) return false;                                   // VLAN/macvlan/ipvlan subinterface
             var state = File.Exists(sys + "/operstate") ? File.ReadAllText(sys + "/operstate").Trim() : "unknown";
             if (state is not ("up" or "unknown")) return false;
         }
@@ -186,6 +187,19 @@ internal sealed class ProcNetDevSampler(string[]? explicitIfs, ErrorThrottle thr
             // sysfs unreadable: keep counting by name rules
         }
         return true;
+    }
+
+    internal static bool IsSubInterfaceOfCountedLower(string sysNetPath)
+    {
+        if (!Directory.Exists(sysNetPath)) return false;
+        foreach (var entry in Directory.EnumerateFileSystemEntries(sysNetPath, "lower_*"))
+        {
+            // Bond/bridge/team masters own lowers whose master link exists (so the lowers are skipped, master stays counted).
+            // VLAN/macvlan/ipvlan subinterfaces sit on top of an un-enslaved lower device and would double-count its traffic.
+            if (!Directory.Exists(Path.Combine(entry, "master")) && !File.Exists(Path.Combine(entry, "master")))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>"  eth0: 1234 5 0 0 0 0 0 0 5678 ..." -> name, rx_bytes (field 1), tx_bytes (field 9).</summary>
@@ -251,19 +265,24 @@ internal sealed class ProcMountsDiskSampler(string[]? include, ErrorThrottle thr
         return list;
     }
 
-    /// <summary>Applies whitelist/exclusions, de-duplicates by device, puts "/" first, caps at MaxDisks.</summary>
+    /// <summary>Applies whitelist/exclusions, de-duplicates by device (when auto-selecting) or mount (when explicit), puts "/" first, caps at MaxDisks.</summary>
     public static List<(string Dev, string Mount, string Fs)> Select(List<(string Dev, string Mount, string Fs)> mounts, string[]? include)
     {
         var result = new List<(string, string, string)>();
         var seenDev = new HashSet<string>(StringComparer.Ordinal);
+        var seenMount = new HashSet<string>(StringComparer.Ordinal);
         foreach (var m in mounts)
         {
             if (include is not null)
             {
                 if (Array.IndexOf(include, m.Mount) < 0) continue;
+                if (!seenMount.Add(m.Mount)) continue;
             }
-            else if (!DiskFilter.IsCounted(m.Mount, m.Fs)) continue;
-            if (!seenDev.Add(m.Dev)) continue;
+            else
+            {
+                if (!DiskFilter.IsCounted(m.Mount, m.Fs)) continue;
+                if (!seenDev.Add(m.Dev)) continue;
+            }
             result.Add(m);
         }
         result.Sort((a, b) => a.Item2 == "/" ? -1 : b.Item2 == "/" ? 1 : string.CompareOrdinal(a.Item2, b.Item2));
@@ -283,7 +302,8 @@ internal sealed class LinuxSystemInfo : ISystemInfo
         Arch = RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant();
         var (model, cores) = ParseCpuInfo(SafeReadLines("/proc/cpuinfo"));
         CpuModel = model ?? FallbackArmModel() ?? "Unknown CPU";
-        CpuCores = cores > 0 ? cores : (ushort)Math.Clamp(Environment.ProcessorCount, 1, ushort.MaxValue);
+        var hostCores = cores > 0 ? cores : (ushort)Math.Clamp(Environment.ProcessorCount, 1, ushort.MaxValue);
+        CpuCores = LinuxCgroup.ApplyCurrentCpuQuota(hostCores);
         Virt = DetectVirt();
     }
 
@@ -402,6 +422,130 @@ internal sealed class LinuxSystemInfo : ISystemInfo
     }
 
     private static string[] SafeReadLines(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllLines(path) : []; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
+    }
+}
+
+/// <summary>Linux cgroup v2/v1 CPU quota and memory limit helpers so containerized agents report container capacity.</summary>
+internal static class LinuxCgroup
+{
+    private const ulong UnlimitedThresholdBytes = 1UL << 60;
+
+    public static ulong? ParseMemoryLimitBytes(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var trimmed = text.Trim();
+        if (string.Equals(trimmed, "max", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!ulong.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) || bytes == 0 || bytes >= UnlimitedThresholdBytes)
+            return null;
+        return bytes;
+    }
+
+    public static ulong? ParseBytes(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return ulong.TryParse(text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var bytes) ? bytes : null;
+    }
+
+    public static ulong ParseInactiveFileBytes(IEnumerable<string> statLines)
+    {
+        ulong? totalInactive = null;
+        ulong? inactive = null;
+        foreach (var line in statLines)
+        {
+            var sp = line.IndexOf(' ');
+            if (sp <= 0) continue;
+            var key = line.AsSpan(0, sp);
+            var val = line.AsSpan(sp + 1).Trim();
+            if (!ulong.TryParse(val, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)) continue;
+            if (key.SequenceEqual("total_inactive_file")) totalInactive = bytes;
+            else if (key.SequenceEqual("inactive_file")) inactive = bytes;
+        }
+        return totalInactive ?? inactive ?? 0;
+    }
+
+    public static MemorySample ApplyMemoryLimit(MemorySample host, ulong? limitBytes, ulong? currentBytes, ulong inactiveFileBytes = 0)
+    {
+        if (limitBytes is null || host.TotalMb == 0) return host;
+        var limitMb = (uint)Math.Min(limitBytes.Value / (ulong)ProtocolConstants.MiB, uint.MaxValue);
+        if (limitMb == 0 || limitMb >= host.TotalMb) return host;
+        uint usedMb;
+        if (currentBytes is not null)
+        {
+            var working = currentBytes.Value > inactiveFileBytes ? currentBytes.Value - inactiveFileBytes : 0;
+            usedMb = Math.Min((uint)Math.Min(working / (ulong)ProtocolConstants.MiB, uint.MaxValue), limitMb);
+        }
+        else
+        {
+            usedMb = Math.Min(host.UsedMb, limitMb);
+        }
+        return host with { TotalMb = limitMb, UsedMb = usedMb };
+    }
+
+    public static bool TryParseCpuMax(string? text, out long quotaUs, out long periodUs)
+    {
+        quotaUs = periodUs = 0;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || string.Equals(parts[0], "max", StringComparison.OrdinalIgnoreCase)) return false;
+        return long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out quotaUs)
+            && long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out periodUs)
+            && quotaUs > 0 && periodUs > 0;
+    }
+
+    public static ushort ApplyCpuQuota(ushort hostCores, long quotaUs, long periodUs)
+    {
+        if (hostCores == 0 || quotaUs <= 0 || periodUs <= 0) return hostCores;
+        var capped = (ushort)Math.Clamp((long)Math.Ceiling((double)quotaUs / periodUs), 1, ushort.MaxValue);
+        return Math.Min(hostCores, capped);
+    }
+
+    [SupportedOSPlatform("linux")]
+    public static MemorySample ApplyCurrentMemoryLimit(MemorySample host)
+    {
+        var v2Limit = ParseMemoryLimitBytes(TryReadFirstLine("/sys/fs/cgroup/memory.max"));
+        if (v2Limit is not null)
+        {
+            var current = ParseBytes(TryReadFirstLine("/sys/fs/cgroup/memory.current"));
+            var inactive = ParseInactiveFileBytes(TryReadLines("/sys/fs/cgroup/memory.stat"));
+            return ApplyMemoryLimit(host, v2Limit, current, inactive);
+        }
+        var v1Limit = ParseMemoryLimitBytes(TryReadFirstLine("/sys/fs/cgroup/memory/memory.limit_in_bytes"));
+        if (v1Limit is not null)
+        {
+            var current = ParseBytes(TryReadFirstLine("/sys/fs/cgroup/memory/memory.usage_in_bytes"));
+            var inactive = ParseInactiveFileBytes(TryReadLines("/sys/fs/cgroup/memory/memory.stat"));
+            return ApplyMemoryLimit(host, v1Limit, current, inactive);
+        }
+        return host;
+    }
+
+    [SupportedOSPlatform("linux")]
+    public static ushort ApplyCurrentCpuQuota(ushort hostCores)
+    {
+        if (TryParseCpuMax(TryReadFirstLine("/sys/fs/cgroup/cpu.max"), out var q, out var p))
+            return ApplyCpuQuota(hostCores, q, p);
+        if (long.TryParse(TryReadFirstLine("/sys/fs/cgroup/cpu/cpu.cfs_quota_us"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var q1)
+            && long.TryParse(TryReadFirstLine("/sys/fs/cgroup/cpu/cpu.cfs_period_us"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var p1)
+            && q1 > 0 && p1 > 0)
+            return ApplyCpuQuota(hostCores, q1, p1);
+        return hostCores;
+    }
+
+    private static string? TryReadFirstLine(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            foreach (var line in File.ReadLines(path)) return line.Trim();
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static IEnumerable<string> TryReadLines(string path)
     {
         try { return File.Exists(path) ? File.ReadAllLines(path) : []; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
