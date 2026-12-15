@@ -44,37 +44,50 @@ public sealed class RealtimeBroadcaster : SnmBackgroundService
         var snap = _settings.Snapshot;
         var dirtyNodes = new List<NodeRuntime>();
         var adminItems = new List<AdminNodeLiveDto>();
+        var pendingProbes = new List<(NodeRuntime Node, PublicProbeBatchDto Report)>();
 
         foreach (var node in Registry.All)
         {
             if (_probes.Pending(node) is { } report)
             {
-                if (_settings.Snapshot.ShowProbes && _builder.IsPublicVisible(node)) await _publicHub.Clients.All.SendAsync("probeDelta", report, ct);
-                _probes.Complete(node, report);
+                if (snap.ShowProbes && _builder.IsPublicVisible(node)) pendingProbes.Add((node, report));
+                else _probes.Complete(node, report);
             }
             var meta = node.Meta;
             var timeout = meta.OfflineAlertSec ?? snap.OfflineTimeoutSec;
-            if (node.Status == NodeStatus.Online && node.LastSeenAt is { } seen && (now - seen).TotalSeconds > timeout)
+            DateTime? markedOfflineSeen = null;
+            lock (node.Sync)
             {
-                lock (node.Sync)
+                if (node.Status == NodeStatus.Online && node.LastSeenAt is { } seen && (now - seen).TotalSeconds > timeout)
                 {
-                    if (node.Status == NodeStatus.Online)
-                    {
-                        node.Status = NodeStatus.Offline;
-                        node.StatusChangedAt = now;
-                        node.StateDirty = true;
-                        node.Dirty = true;
-                        // Rates are meaningless once the node stopped reporting.
-                        if (node.Live is { } live) node.Live = live with { RxBps = 0, TxBps = 0 };
-                    }
+                    node.Status = NodeStatus.Offline;
+                    node.StatusChangedAt = now;
+                    node.StateDirty = true;
+                    node.Dirty = true;
+                    // Rates are meaningless once the node stopped reporting.
+                    if (node.Live is { } live) node.Live = live with { RxBps = 0, TxBps = 0 };
+                    markedOfflineSeen = seen;
                 }
-                Logger.LogWarning("Node {NodeId} ({Name}) is offline (last seen {Seen:u})", node.Id, meta.PublicName, seen);
             }
+            if (markedOfflineSeen is { } offlineSeen)
+                Logger.LogWarning("Node {NodeId} ({Name}) is offline (last seen {Seen:u})", node.Id, meta.PublicName, offlineSeen);
 
             if (!node.Dirty) continue;
             node.Dirty = false;
             adminItems.Add(_builder.AdminLive(node));
             dirtyNodes.Add(node);
+        }
+
+        if (pendingProbes.Count > 0)
+        {
+            foreach (var chunk in pendingProbes.Chunk(32))
+            {
+                await Task.WhenAll(chunk.Select(async item =>
+                {
+                    await _publicHub.Clients.All.SendAsync("probeDelta", item.Report, ct);
+                    _probes.Complete(item.Node, item.Report);
+                }));
+            }
         }
 
         var ts = LiveSnapshotBuilder.UnixMs(now);
@@ -101,7 +114,8 @@ public sealed class RealtimeBroadcaster : SnmBackgroundService
                 if (batch.Length == 0) all = true;
                 foreach (var id in batch) ids.Add(id);
             }
-            await _publicHub.Clients.All.SendAsync(PublicHubMethods.NodesChanged, _builder.PublicMetadata(), ct);
+            // Only attach 60-point probe arrays for nodes that actually changed (or all on global/probe config changes).
+            await _publicHub.Clients.All.SendAsync(PublicHubMethods.NodesChanged, _builder.PublicMetadata(all ? null : ids, includeAllProbes: all), ct);
             await _adminHub.Current.SendAsync(AdminHubMethods.NodesChanged, all ? Array.Empty<int>() : ids.ToArray(), ct);
         }
     }

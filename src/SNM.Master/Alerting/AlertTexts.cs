@@ -65,13 +65,14 @@ public static class AlertTexts
     }
 
     /// <summary>Firing title/message.</summary>
-    public static (string Title, string Message) Firing(int rule, Node node, double value, double threshold, string subject, TimeZoneInfo tz, DateTime now, string? extra)
+    public static (string Title, string Message) Firing(int rule, Node node, double value, double threshold, string subject, TimeZoneInfo tz, DateTime now, string? extra, DateTime? lastSeenAt = null)
     {
         var name = node.PublicName;
+        var seen = lastSeenAt ?? node.LastSeenAt;
         return rule switch
         {
             AlertRule.Offline => ($"[离线] {name}",
-                $"节点已离线 {(int)value} 秒(最后上报 {(node.LastSeenAt is { } ls ? FormatTime(ls, tz) : "未知")})"),
+                $"节点已离线 {(int)value} 秒(最后上报 {(seen is { } ls ? FormatTime(ls, tz) : "未知")})"),
             AlertRule.CpuHigh => ($"[CPU 高负载] {name}",
                 $"最近 1 分钟 CPU 均值 {value / 10:F1}%,已持续超过阈值 {threshold:F0}%"),
             AlertRule.TrafficWarn => ($"[流量预警] {name}",

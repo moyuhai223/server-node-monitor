@@ -10,6 +10,7 @@ namespace SNM.Master.Background;
 public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory, DbWriteLock writeLock,
     NodeRegistry registry, ILogger<MinuteFlushService> logger) : SnmBackgroundService(logger, registry)
 {
+    public const int MaxFlushQueuePerNode = 120;
     private int _consecutiveFailures;
 
     protected override TimeSpan Period => TimeSpan.FromSeconds(60);
@@ -86,7 +87,7 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             foreach (var chunk in probeHours.Chunk(64)) await UpsertProbeHoursAsync(db, chunk, ct);
-            foreach (var row in rows) await UpsertMetricAsync(db, row, ct);
+            foreach (var chunk in rows.Chunk(48)) await UpsertMetricsAsync(db, chunk, ct);
 
             // Read only current/pending dates, in bounded ID batches. Keep a key set so a rollover
             // arriving during the write can use the original lookup path rather than assume absence.
@@ -187,8 +188,13 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
                     else node.PendingProbeHours[key] = h;
                 }
             }
-            // Put the metric rows back so the next tick retries them; traffic/state dirty flags are re-raised.
-            foreach (var row in rows) Registry.Get(row.NodeId)?.FlushQueue.Enqueue(row);
+            // Put the metric rows back with a per-node bound so persistent DB errors cannot leak memory indefinitely.
+            foreach (var row in rows)
+            {
+                if (Registry.Get(row.NodeId) is not { } node) continue;
+                node.FlushQueue.Enqueue(row);
+                while (node.FlushQueue.Count > MaxFlushQueuePerNode) node.FlushQueue.TryDequeue(out _);
+            }
             foreach (var node in work)
             {
                 if (Registry.Get(node.Id) is null) continue;
@@ -220,27 +226,39 @@ public sealed class MinuteFlushService(IDbContextFactory<SnmDbContext> dbFactory
         return db.Database.ExecuteSqlRawAsync(sql, args, ct);
     }
 
-    private static Task UpsertMetricAsync(SnmDbContext db, Metric1m r, CancellationToken ct) => db.Database.ExecuteSqlInterpolatedAsync($"""
-        INSERT INTO Metrics1m (NodeId, Ts, Samples, CpuAvg, CpuMax, MemUsedAvgMb, MemUsedMaxMb, SwapUsedAvgMb, DiskUsedMb, DiskTotalMb,
-                               RxBpsAvg, RxBpsMax, TxBpsAvg, TxBpsMax, RxBytes, TxBytes, Load1Avg, Load1Max)
-        VALUES ({r.NodeId}, {r.Ts}, {r.Samples}, {r.CpuAvg}, {r.CpuMax}, {r.MemUsedAvgMb}, {r.MemUsedMaxMb}, {r.SwapUsedAvgMb}, {r.DiskUsedMb}, {r.DiskTotalMb},
-                {r.RxBpsAvg}, {r.RxBpsMax}, {r.TxBpsAvg}, {r.TxBpsMax}, {r.RxBytes}, {r.TxBytes}, {r.Load1Avg}, {r.Load1Max})
-        ON CONFLICT(NodeId, Ts) DO UPDATE SET
-          Samples = Samples + excluded.Samples,
-          CpuAvg = (CpuAvg * Samples + excluded.CpuAvg * excluded.Samples) / (Samples + excluded.Samples),
-          CpuMax = MAX(CpuMax, excluded.CpuMax),
-          MemUsedAvgMb = (MemUsedAvgMb * Samples + excluded.MemUsedAvgMb * excluded.Samples) / (Samples + excluded.Samples),
-          MemUsedMaxMb = MAX(MemUsedMaxMb, excluded.MemUsedMaxMb),
-          SwapUsedAvgMb = (SwapUsedAvgMb * Samples + excluded.SwapUsedAvgMb * excluded.Samples) / (Samples + excluded.Samples),
-          DiskUsedMb = excluded.DiskUsedMb, DiskTotalMb = excluded.DiskTotalMb,
-          RxBpsAvg = (RxBpsAvg * Samples + excluded.RxBpsAvg * excluded.Samples) / (Samples + excluded.Samples),
-          RxBpsMax = MAX(RxBpsMax, excluded.RxBpsMax),
-          TxBpsAvg = (TxBpsAvg * Samples + excluded.TxBpsAvg * excluded.Samples) / (Samples + excluded.Samples),
-          TxBpsMax = MAX(TxBpsMax, excluded.TxBpsMax),
-          RxBytes = RxBytes + excluded.RxBytes, TxBytes = TxBytes + excluded.TxBytes,
-          Load1Avg = (Load1Avg * Samples + excluded.Load1Avg * excluded.Samples) / (Samples + excluded.Samples),
-          Load1Max = MAX(Load1Max, excluded.Load1Max);
-        """, ct);
+    private static Task UpsertMetricsAsync(SnmDbContext db, Metric1m[] rows, CancellationToken ct)
+    {
+        var args = new List<object>(rows.Length * 18);
+        var values = new List<string>(rows.Length);
+        foreach (var r in rows)
+        {
+            values.Add("(" + string.Join(",", Enumerable.Range(args.Count, 18).Select(i => "{" + i + "}")) + ")");
+            args.AddRange([
+                r.NodeId, r.Ts, r.Samples, r.CpuAvg, r.CpuMax, r.MemUsedAvgMb, r.MemUsedMaxMb, r.SwapUsedAvgMb,
+                r.DiskUsedMb, r.DiskTotalMb, r.RxBpsAvg, r.RxBpsMax, r.TxBpsAvg, r.TxBpsMax, r.RxBytes, r.TxBytes,
+                r.Load1Avg, r.Load1Max,
+            ]);
+        }
+        var sql = "INSERT INTO Metrics1m (NodeId,Ts,Samples,CpuAvg,CpuMax,MemUsedAvgMb,MemUsedMaxMb,SwapUsedAvgMb,DiskUsedMb,DiskTotalMb,RxBpsAvg,RxBpsMax,TxBpsAvg,TxBpsMax,RxBytes,TxBytes,Load1Avg,Load1Max) VALUES "
+            + string.Join(",", values) + """
+             ON CONFLICT(NodeId, Ts) DO UPDATE SET
+              Samples = Samples + excluded.Samples,
+              CpuAvg = (CpuAvg * Samples + excluded.CpuAvg * excluded.Samples) / (Samples + excluded.Samples),
+              CpuMax = MAX(CpuMax, excluded.CpuMax),
+              MemUsedAvgMb = (MemUsedAvgMb * Samples + excluded.MemUsedAvgMb * excluded.Samples) / (Samples + excluded.Samples),
+              MemUsedMaxMb = MAX(MemUsedMaxMb, excluded.MemUsedMaxMb),
+              SwapUsedAvgMb = (SwapUsedAvgMb * Samples + excluded.SwapUsedAvgMb * excluded.Samples) / (Samples + excluded.Samples),
+              DiskUsedMb = excluded.DiskUsedMb, DiskTotalMb = excluded.DiskTotalMb,
+              RxBpsAvg = (RxBpsAvg * Samples + excluded.RxBpsAvg * excluded.Samples) / (Samples + excluded.Samples),
+              RxBpsMax = MAX(RxBpsMax, excluded.RxBpsMax),
+              TxBpsAvg = (TxBpsAvg * Samples + excluded.TxBpsAvg * excluded.Samples) / (Samples + excluded.Samples),
+              TxBpsMax = MAX(TxBpsMax, excluded.TxBpsMax),
+              RxBytes = RxBytes + excluded.RxBytes, TxBytes = TxBytes + excluded.TxBytes,
+              Load1Avg = (Load1Avg * Samples + excluded.Load1Avg * excluded.Samples) / (Samples + excluded.Samples),
+              Load1Max = MAX(Load1Max, excluded.Load1Max)
+            """;
+        return db.Database.ExecuteSqlRawAsync(sql, args, ct);
+    }
 
     private static async Task UpsertDailyAsync(SnmDbContext db, int nodeId, DateOnly date, long rx, long tx, DateTime now, Dictionary<(int, DateOnly), TrafficDaily> loaded, HashSet<(int, DateOnly)> prefetched, CancellationToken ct)
     {

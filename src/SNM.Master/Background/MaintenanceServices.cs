@@ -112,35 +112,68 @@ public sealed class RetentionService(IDbContextFactory<SnmDbContext> dbFactory, 
     {
         var unix = UnixSeconds(now);
         var s = settings.Snapshot;
-        using var _ = await writeLock.AcquireAsync(ct);
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var deleted = await PruneProbeHoursAsync(db, unix, ct);
-        deleted += await DeleteBatchedAsync(db, "Metrics1m", "Ts", unix - Metrics1mHours * 3600L, ct);
-        deleted += await DeleteBatchedAsync(db, "Metrics1h", "Ts", unix - Metrics1hDays * 86400L, ct);
-        deleted += await DeleteBatchedAsync(db, "Metrics1d", "Ts", unix - Metrics1dDays * 86400L, ct);
-        deleted += await db.AlertEvents.Where(x => x.Status == 2 && x.StartedAt < now.AddDays(-s.RetentionAlertEventDays)).ExecuteDeleteAsync(ct);
-        deleted += await db.NotificationOutbox.Where(x => x.Status != 0 && x.CreatedAt < now.AddDays(-s.RetentionDeliveryDays)).ExecuteDeleteAsync(ct);
-        deleted += await db.NotificationDeliveries.Where(x => x.CreatedAt < now.AddDays(-s.RetentionDeliveryDays)).ExecuteDeleteAsync(ct);
+        var deleted = await DeleteBatchedAsync("ProbeHours", "Hour", ProbeHour.FirstHour(unix, 30), ct);
+        deleted += await DeleteBatchedAsync("Metrics1m", "Ts", unix - Metrics1mHours * 3600L, ct);
+        deleted += await DeleteBatchedAsync("Metrics1h", "Ts", unix - Metrics1hDays * 86400L, ct);
+        deleted += await DeleteBatchedAsync("Metrics1d", "Ts", unix - Metrics1dDays * 86400L, ct);
+
+        deleted += await RunLockedAsync(db => db.AlertEvents.Where(x => x.Status == 2 && x.StartedAt < now.AddDays(-s.RetentionAlertEventDays)).ExecuteDeleteAsync(ct), ct);
+        // Cancel stale pending outbox rows belonging to disabled channels or past delivery retention so they never flood on re-enable.
+        var staleOutboxCutoff = now.AddDays(-s.RetentionDeliveryDays);
+        deleted += await RunLockedAsync(db => db.NotificationOutbox
+            .Where(x => x.Status == 0 && (x.CreatedAt < staleOutboxCutoff || db.NotificationChannels.Any(c => c.Id == x.ChannelId && !c.Enabled)))
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Status, 3), ct), ct);
+        deleted += await RunLockedAsync(db => db.NotificationOutbox.Where(x => x.Status != 0 && x.CreatedAt < staleOutboxCutoff).ExecuteDeleteAsync(ct), ct);
+        deleted += await RunLockedAsync(db => db.NotificationDeliveries.Where(x => x.CreatedAt < staleOutboxCutoff).ExecuteDeleteAsync(ct), ct);
         var dailyCutoff = DateOnly.FromDateTime(now).AddDays(-s.RetentionTrafficDailyDays);
-        deleted += await db.TrafficDaily.Where(x => x.Date < dailyCutoff).ExecuteDeleteAsync(ct);
+        deleted += await RunLockedAsync(db => db.TrafficDaily.Where(x => x.Date < dailyCutoff).ExecuteDeleteAsync(ct), ct);
 
         var today = DateOnly.FromDateTime(now);
         if (today != _lastDaily && now.Hour >= 3)
         {
             _lastDaily = today;
-            deleted += await db.NodeIps.Where(x => x.LastSeenAt < now.AddHours(-24)).ExecuteDeleteAsync(ct);
-            deleted += await db.InstallTokens.Where(x => x.ExpiresAt < now.AddDays(-7)).ExecuteDeleteAsync(ct);
-            deleted += await db.RefreshTokens.Where(x => (x.ExpiresAt < now.AddDays(-7)) || (x.RevokedAt != null && x.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct);
-            await db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(TRUNCATE);", ct);
-            if (now.DayOfWeek == DayOfWeek.Sunday) await db.Database.ExecuteSqlRawAsync("PRAGMA incremental_vacuum(2000);", ct);
+            deleted += await RunLockedAsync(db => db.NodeIps.Where(x => x.LastSeenAt < now.AddHours(-24)).ExecuteDeleteAsync(ct), ct);
+            deleted += await RunLockedAsync(db => db.InstallTokens.Where(x => x.ExpiresAt < now.AddDays(-7)).ExecuteDeleteAsync(ct), ct);
+            deleted += await RunLockedAsync(db => db.RefreshTokens.Where(x => (x.ExpiresAt < now.AddDays(-7)) || (x.RevokedAt != null && x.RevokedAt < now.AddDays(-7))).ExecuteDeleteAsync(ct), ct);
+            await RunLockedAsync(db => db.Database.ExecuteSqlRawAsync("PRAGMA wal_checkpoint(PASSIVE);", ct), ct);
+            if (now.DayOfWeek == DayOfWeek.Sunday)
+                await RunLockedAsync(db => db.Database.ExecuteSqlRawAsync("PRAGMA incremental_vacuum(2000);", ct), ct);
         }
         if (deleted > 0) Logger.LogInformation("Retention removed {Rows} rows", deleted);
     }
 
-    internal static Task<int> PruneProbeHoursAsync(SnmDbContext db, long unix, CancellationToken ct) =>
-        DeleteBatchedAsync(db, "ProbeHours", "Hour", ProbeHour.FirstHour(unix, 30), ct);
+    private async Task<int> RunLockedAsync(Func<SnmDbContext, Task<int>> op, CancellationToken ct)
+    {
+        using var _ = await writeLock.AcquireAsync(ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await op(db);
+    }
 
-    private static async Task<int> DeleteBatchedAsync(SnmDbContext db, string table, string column, long cutoff, CancellationToken ct)
+    internal static Task<int> PruneProbeHoursAsync(SnmDbContext db, long unix, CancellationToken ct) =>
+        DeleteBatchedDirectAsync(db, "ProbeHours", "Hour", ProbeHour.FirstHour(unix, 30), ct);
+
+    private async Task<int> DeleteBatchedAsync(string table, string column, long cutoff, CancellationToken ct)
+    {
+        var total = 0;
+        while (true)
+        {
+            int n;
+            using (await writeLock.AcquireAsync(ct))
+            {
+                await using var db = await dbFactory.CreateDbContextAsync(ct);
+#pragma warning disable EF1003 // table/column names are compile-time constants
+                n = await db.Database.ExecuteSqlRawAsync("DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table + " WHERE " + column + " < @cutoff LIMIT 5000)",
+                    [new Microsoft.Data.Sqlite.SqliteParameter("@cutoff", cutoff)], ct);
+#pragma warning restore EF1003
+            }
+            total += n;
+            if (n < 5000) break;
+            await Task.Delay(50, ct);
+        }
+        return total;
+    }
+
+    private static async Task<int> DeleteBatchedDirectAsync(SnmDbContext db, string table, string column, long cutoff, CancellationToken ct)
     {
         var total = 0;
         while (true)

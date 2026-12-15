@@ -38,7 +38,7 @@ public static class ChannelTypes
     public const string Webhook = "webhook";
 }
 
-public sealed record DeliveryResult(bool Ok, int StatusCode, string? Error, int ElapsedMs, string? Response);
+public sealed record DeliveryResult(bool Ok, int StatusCode, string? Error, int ElapsedMs, string? Response, TimeSpan? RetryAfter = null);
 
 public sealed record NotificationJob(AlertEvent Event, int Kind, Node? Node);
 
@@ -62,20 +62,23 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
     private int _pending;
     public int Pending => Volatile.Read(ref _pending);
 
-    /// <summary>Add delivery rows inside the caller's event transaction; caller saves and commits.</summary>
-    internal async Task StageAsync(SnmDbContext db, NotificationJob job, CancellationToken ct)
+    /// <summary>Add delivery rows inside the caller's event transaction; returns true when at least one row was staged.</summary>
+    internal async Task<bool> StageAsync(SnmDbContext db, NotificationJob job, CancellationToken ct)
     {
         var queuedAt = DateTime.UtcNow;
-        if (job.Event.NodeId is { } nodeId && await db.Nodes.AnyAsync(n => n.Id == nodeId && n.MaintenanceUntilUtc > queuedAt, ct)) return;
+        if (job.Event.NodeId is { } nodeId && await db.Nodes.AnyAsync(n => n.Id == nodeId && n.MaintenanceUntilUtc > queuedAt, ct)) return false;
         var channels = await db.NotificationChannels.AsNoTracking().Where(c => c.Enabled).ToListAsync(ct);
+        var matched = channels.Where(c => (c.RuleMask == 0 || (c.RuleMask & (1 << job.Event.Rule)) != 0) && job.Event.Severity >= c.MinSeverity).ToList();
+        if (matched.Count == 0) return false;
         var n = job.Node;
         var snapshot = n is null ? null : new Node { Id = n.Id, PublicName = n.PublicName, AdminRemark = n.AdminRemark,
             CountryCodeAuto = n.CountryCodeAuto, CountryCodeOverride = n.CountryCodeOverride };
         var payload = JsonSerializer.Serialize(job with { Node = snapshot }, JsonOpts);
         var now = DateTime.UtcNow;
-        foreach (var channel in channels.Where(c => (c.RuleMask == 0 || (c.RuleMask & (1 << job.Event.Rule)) != 0) && job.Event.Severity >= c.MinSeverity))
+        foreach (var channel in matched)
             db.NotificationOutbox.Add(new NotificationOutbox { EventId = job.Event.Id, ChannelId = channel.Id,
                 Kind = job.Kind, Payload = payload, CreatedAt = now, NextAttemptAt = now });
+        return true;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -84,9 +87,10 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                try { await PumpAsync(DateTime.UtcNow, stoppingToken); }
+                var busy = false;
+                try { busy = await PumpAsync(DateTime.UtcNow, stoppingToken); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Outbox polling failed; retained jobs will retry"); }
-                await Task.Delay(1000, stoppingToken);
+                await Task.Delay(busy ? 100 : 1000, stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
@@ -94,13 +98,13 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
     }
 
     // Single scheduler owner. In-flight tasks survive ticks, so one slow channel never stalls the next tick.
-    internal async Task PumpAsync(DateTime now, CancellationToken ct)
+    internal async Task<bool> PumpAsync(DateTime now, CancellationToken ct)
     {
         foreach (var key in _active.Where(x => x.Value.IsCompleted).Select(x => x.Key).ToArray())
         { await _active[key]; _active.Remove(key); }
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         Volatile.Write(ref _pending, await db.NotificationOutbox.CountAsync(x => x.Status == 0, ct));
-        if (_active.Count >= MaxConcurrentChannels) return;
+        if (_active.Count >= MaxConcurrentChannels) return true;
         var active = _active.Keys.ToArray();
         var due = await db.NotificationOutbox.AsNoTracking()
             .Where(x => x.Status == 0 && x.NextAttemptAt <= now && !active.Contains(x.ChannelId)
@@ -111,6 +115,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
             .OrderBy(x => x.Next).ThenBy(x => x.ChannelId).Take(MaxConcurrentChannels - _active.Count)
             .Select(x => x.ChannelId).ToArrayAsync(ct);
         foreach (var id in due) _active[id] = DeliverOneAsync(id, now, ct);
+        return due.Length > 0 || _active.Count > 0;
     }
 
     internal Task WaitForInFlightAsync() => Task.WhenAll(_active.Values);
@@ -164,8 +169,13 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
             if (result.Ok) { trackedChannel.LastSuccessAt = DateTime.UtcNow; db.NotificationOutbox.Remove(row); }
             else if (row.Status == 0)
             {
-                if (invalidPayload || row.Attempts >= Math.Max(1, RetryDelays.Length)) row.Status = 2;
-                else row.NextAttemptAt = DateTime.UtcNow.Add(RetryDelays[row.Attempts - 1]);
+                if (invalidPayload || row.Attempts > RetryDelays.Length) row.Status = 2;
+                else
+                {
+                    var baseDelay = RetryDelays[row.Attempts - 1];
+                    var delay = result.RetryAfter is { } ra && ra > baseDelay ? ra : baseDelay;
+                    row.NextAttemptAt = DateTime.UtcNow.Add(delay);
+                }
             }
             await db.SaveChangesAsync(ct);
         }
@@ -272,7 +282,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         var body = await OutboundHttpGuard.ReadBoundedAsync(resp.Content, OutboundHttpGuard.MaxResponseBytes, cts.Token);
         var ok = resp.IsSuccessStatusCode && body.Contains("\"ok\":true", StringComparison.Ordinal);
-        return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : Truncate(body), (int)sw.ElapsedMilliseconds, Truncate(body));
+        return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : Truncate(body), (int)sw.ElapsedMilliseconds, Truncate(body), ok ? null : ParseRetryAfter(resp));
     }
 
     private async Task<DeliveryResult> SendWebhookAsync(NotificationChannel channel, AlertEvent ev, Node? node, Stopwatch sw, CancellationToken ct, string? deliveryId)
@@ -359,7 +369,19 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
         var respBody = await OutboundHttpGuard.ReadBoundedAsync(resp.Content, OutboundHttpGuard.MaxResponseBytes, cts.Token);
         var ok = resp.IsSuccessStatusCode;
-        return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : $"HTTP {(int)resp.StatusCode}: {Truncate(respBody)}", (int)sw.ElapsedMilliseconds, Truncate(respBody));
+        return new DeliveryResult(ok, (int)resp.StatusCode, ok ? null : $"HTTP {(int)resp.StatusCode}: {Truncate(respBody)}", (int)sw.ElapsedMilliseconds, Truncate(respBody), ok ? null : ParseRetryAfter(resp));
+    }
+
+    internal static TimeSpan? ParseRetryAfter(HttpResponseMessage resp)
+    {
+        if ((int)resp.StatusCode is not (429 or 503)) return null;
+        var ra = resp.Headers.RetryAfter;
+        if (ra is null) return null;
+        TimeSpan? raw = ra.Delta ?? (ra.Date is { } dt ? dt - DateTimeOffset.UtcNow : null);
+        if (raw is not { } d) return null;
+        if (d < TimeSpan.FromSeconds(1)) return TimeSpan.FromSeconds(1);
+        if (d > TimeSpan.FromSeconds(600)) return TimeSpan.FromSeconds(600);
+        return d;
     }
 
     /// <summary>{{placeholder}} substitution; JSON values are escaped, text/Markdown values are preserved.</summary>

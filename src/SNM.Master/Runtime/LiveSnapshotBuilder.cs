@@ -36,17 +36,25 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
         var diskTotal = n.DiskTotalMb();
         long diskUsed = 0;
         if (live is not null) foreach (var d in live.DiskUsedMb) diskUsed += d;
+        byte status;
+        long perRx, perTx;
+        lock (n.Sync)
+        {
+            status = n.Status;
+            perRx = n.Traffic.PerRx;
+            perTx = n.Traffic.PerTx;
+        }
         return new PublicNodeLiveDto
         {
             Id = n.Id,
-            Status = n.Status,
+            Status = status,
             Cpu = live?.Cpu ?? 0,
             Mem = live is null ? (ushort)0 : Permille(live.MemUsedMb, meta.MemTotalMb),
             Disk = live is null ? (ushort)0 : Permille(diskUsed, diskTotal),
             RxBps = live?.RxBps ?? 0,
             TxBps = live?.TxBps ?? 0,
             UptimeSec = live?.UptimeSec ?? 0,
-            TrafficUsedBytes = s.ShowTraffic ? (ulong)Math.Max(BillingPeriod.Billed(n.Traffic.PerRx, n.Traffic.PerTx, meta.TrafficCountMode), 0) : 0,
+            TrafficUsedBytes = s.ShowTraffic ? (ulong)Math.Max(BillingPeriod.Billed(perRx, perTx, meta.TrafficCountMode), 0) : 0,
             Ts = live is null ? 0 : UnixMs(live.Ts),
         };
     }
@@ -63,9 +71,9 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
         };
     }
 
-    public PublicNodeDto PublicNode(NodeRuntime n, bool withHistory) => PublicNode(n, withHistory, settings.Snapshot);
+    public PublicNodeDto PublicNode(NodeRuntime n, bool withHistory) => PublicNode(n, withHistory, settings.Snapshot, includeProbes: true);
 
-    private PublicNodeDto PublicNode(NodeRuntime n, bool withHistory, SettingsSnapshot s)
+    private PublicNodeDto PublicNode(NodeRuntime n, bool withHistory, SettingsSnapshot s, bool includeProbes)
     {
         var meta = n.Meta;
         var (os, icon) = s.ShowOs ? PublicOsLabel.Describe(meta.Os) : ("", "");
@@ -82,17 +90,18 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
             TrafficLimitBytes = s.ShowTraffic ? (ulong)Math.Max(meta.TrafficLimitBytes, 0) : 0,
             Live = PublicLive(n, s),
             Hist = withHistory ? PublicHistory(n) : null,
-            Probes = s.ShowProbes ? probes.Snapshot(n) : [],
+            Probes = !includeProbes ? null : (s.ShowProbes ? probes.Snapshot(n) : []),
         };
     }
 
-    private PublicNodeDto[] PublicNodeList(bool withHistory, SettingsSnapshot s) =>
-        PublicNodes().Select(n => PublicNode(n, withHistory, s)).ToArray();
+    private PublicNodeDto[] PublicNodeList(bool withHistory, SettingsSnapshot s, IReadOnlySet<int>? probeNodeIds = null, bool includeAllProbes = true) =>
+        PublicNodes().Select(n => PublicNode(n, withHistory, s, includeAllProbes || (probeNodeIds?.Contains(n.Id) ?? false))).ToArray();
 
     public PublicProbeDto? PublicProbeWindow(int nodeId, int targetId) =>
         settings.Snapshot.ShowProbes && registry.Get(nodeId) is { } node ? probes.PublicWindow(node, targetId) : null;
 
-    public PublicNodeDto[] PublicMetadata() => PublicNodeList(false, settings.Snapshot);
+    public PublicNodeDto[] PublicMetadata(IReadOnlySet<int>? changedNodeIds = null, bool includeAllProbes = true) =>
+        PublicNodeList(false, settings.Snapshot, changedNodeIds, includeAllProbes);
 
     public PublicBatchDto PublicBatch(IEnumerable<NodeRuntime> dirty, DateTime now)
     {
@@ -111,11 +120,27 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
     {
         var live = n.Live;
         var meta = n.Meta;
+        byte status;
+        bool connected;
+        DateTime? lastSeen;
+        string remoteIp;
+        long perRx, perTx;
+        uint lastSeq;
+        lock (n.Sync)
+        {
+            status = n.Status;
+            connected = n.Connected;
+            lastSeen = n.LastSeenAt;
+            remoteIp = n.RemoteIp;
+            perRx = n.Traffic.PerRx;
+            perTx = n.Traffic.PerTx;
+            lastSeq = n.LastSeq;
+        }
         return new AdminNodeLiveDto
         {
             Id = n.Id,
-            Status = n.Status,
-            Connected = n.Connected,
+            Status = status,
+            Connected = connected,
             Cpu = live?.Cpu ?? 0,
             MemUsedMb = live?.MemUsedMb ?? 0,
             SwapUsedMb = live?.SwapUsedMb ?? 0,
@@ -124,12 +149,12 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
             TxBps = live?.TxBps ?? 0,
             Load1 = live?.Load1 ?? 0,
             UptimeSec = live?.UptimeSec ?? 0,
-            LastSeenTs = n.LastSeenAt is { } ls ? UnixMs(ls) : 0,
-            RemoteIp = n.RemoteIp,
-            TrafficUsedBytes = (ulong)Math.Max(BillingPeriod.Billed(n.Traffic.PerRx, n.Traffic.PerTx, meta.TrafficCountMode), 0),
-            TrafficRxBytes = (ulong)Math.Max(n.Traffic.PerRx, 0),
-            TrafficTxBytes = (ulong)Math.Max(n.Traffic.PerTx, 0),
-            Seq = n.LastSeq,
+            LastSeenTs = lastSeen is { } ls ? UnixMs(ls) : 0,
+            RemoteIp = remoteIp,
+            TrafficUsedBytes = (ulong)Math.Max(BillingPeriod.Billed(perRx, perTx, meta.TrafficCountMode), 0),
+            TrafficRxBytes = (ulong)Math.Max(perRx, 0),
+            TrafficTxBytes = (ulong)Math.Max(perTx, 0),
+            Seq = lastSeq,
         };
     }
 

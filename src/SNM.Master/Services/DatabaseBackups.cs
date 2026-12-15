@@ -9,6 +9,7 @@ public sealed record BackupInfo(string Id, DateTime CreatedUtc, long Bytes);
 public sealed class DatabaseBackups(DataPaths paths)
 {
     private const int Limit = 10;
+    public const int VacuumTimeoutSeconds = 600;
     private readonly SemaphoreSlim _writer = new(1);
     private string Root(bool scheduled) => Path.Combine(paths.BackupsDir, scheduled ? "scheduled" : "manual");
     private static readonly UnixFileMode PrivateDir = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -43,30 +44,34 @@ public sealed class DatabaseBackups(DataPaths paths)
         if (!File.Exists(file) || (File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) throw ApiException.NotFound();
         return file;
     }
-    public RestoreInfo Compatibility(string id)
+    public RestoreInfo Compatibility(string id, bool scheduled = false)
     {
-        var file = Existing(id, false);
+        var file = Existing(id, scheduled);
         try { return OfflineRestore.Inspect(file, full: false); }
         catch (Exception ex) when (ex is InvalidDataException or SqliteException)
         { throw ApiException.BadRequest("备份与当前 Master 不兼容：" + ex.Message); }
     }
-    public string RestoreScript(string id)
+    public string RestoreScript(string id, bool scheduled = false)
     {
-        Compatibility(id);
+        Compatibility(id, scheduled);
         using var source = typeof(DatabaseBackups).Assembly.GetManifestResourceStream("restore-master.sh")!;
         using var reader = new StreamReader(source);
         var data = "'" + paths.DataDir.Replace("'", "'\"'\"'") + "'";
-        return reader.ReadToEnd().Replace("\r\n", "\n").Replace("@@ID@@", Guid.ParseExact(id, "N").ToString("N")).Replace("@@DATA@@", data);
+        var safeId = scheduled ? DateOnly.ParseExact(id, "yyyy-MM-dd", CultureInfo.InvariantCulture).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : Guid.ParseExact(id, "N").ToString("N");
+        var kind = scheduled ? "scheduled" : "manual";
+        return reader.ReadToEnd().Replace("\r\n", "\n").Replace("@@KIND@@", kind).Replace("@@ID@@", safeId).Replace("@@DATA@@", data);
     }
     public Stream Open(string id, bool scheduled = false)
     {
         try { return new FileStream(Existing(id, scheduled), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
         catch (FileNotFoundException) { throw ApiException.NotFound(); }
     }
-    public async Task DeleteAsync(string id, CancellationToken ct)
+    public Task DeleteAsync(string id, CancellationToken ct) => DeleteAsync(id, scheduled: false, ct);
+
+    public async Task DeleteAsync(string id, bool scheduled, CancellationToken ct)
     {
         await _writer.WaitAsync(ct);
-        try { File.Delete(Existing(id, false)); }
+        try { File.Delete(Existing(id, scheduled)); }
         finally { _writer.Release(); }
     }
 
@@ -99,7 +104,7 @@ public sealed class DatabaseBackups(DataPaths paths)
             if (scheduled && File.Exists(final))
             {
                 // A restart can fall between publishing a verified snapshot and recording the day's outcome.
-                await Task.Run(() => Verify(Existing(id, true)), ct);
+                await Task.Run(() => Verify(Existing(id, true), ct), ct);
             }
             else
             {
@@ -112,12 +117,15 @@ public sealed class DatabaseBackups(DataPaths paths)
                         using (var live = Connect(paths.DbPath, SqliteOpenMode.ReadWrite))
                         using (var cmd = live.CreateCommand())
                         {
+                            cmd.CommandTimeout = VacuumTimeoutSeconds;
                             cmd.CommandText = "VACUUM INTO $file";
                             cmd.Parameters.AddWithValue("$file", tmp);
+                            using var reg = ct.Register(() => { try { cmd.Cancel(); } catch { } });
                             cmd.ExecuteNonQuery();
                         }
+                        ct.ThrowIfCancellationRequested();
                         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-                        Verify(tmp);
+                        Verify(tmp, ct);
                     }, ct);
                     ct.ThrowIfCancellationRequested();
                     File.Move(tmp, final);
@@ -135,11 +143,13 @@ public sealed class DatabaseBackups(DataPaths paths)
         finally { _writer.Release(); }
     }
 
-    private static void Verify(string path)
+    private static void Verify(string path, CancellationToken ct)
     {
         using var copy = Connect(path, SqliteOpenMode.ReadOnly);
         using var check = copy.CreateCommand();
+        check.CommandTimeout = VacuumTimeoutSeconds;
         check.CommandText = "PRAGMA quick_check";
+        using var reg = ct.Register(() => { try { check.Cancel(); } catch { } });
         if (!Equals(check.ExecuteScalar(), "ok")) throw new IOException("数据库快照校验失败");
     }
 }

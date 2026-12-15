@@ -211,7 +211,12 @@ public sealed class NodeIngestService(
             var bucket = new DateTimeOffset(now, TimeSpan.Zero).ToUnixTimeSeconds() / 60 * 60;
             if (node.Acc is null || node.Acc.BucketTs != bucket)
             {
-                if (node.Acc is { Samples: > 0 } done) node.FlushQueue.Enqueue(done.ToRow(node.Id));
+                if (node.Acc is { Samples: > 0 } done)
+                {
+                    node.FlushQueue.Enqueue(done.ToRow(node.Id));
+                    while (node.FlushQueue.Count > Background.MinuteFlushService.MaxFlushQueuePerNode)
+                        node.FlushQueue.TryDequeue(out _);
+                }
                 node.Acc = new MinuteAccumulator(bucket);
             }
             node.Acc.Add(hb, diskUsedSum, diskTotal, traffic.RxBps, traffic.TxBps, traffic.DRx, traffic.DTx);

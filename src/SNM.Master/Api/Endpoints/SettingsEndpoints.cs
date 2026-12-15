@@ -62,9 +62,15 @@ public static class SettingsEndpoints
         {
             await using var db = await dbFactory.CreateDbContextAsync(ct);
             var ch = await db.NotificationChannels.FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw ApiException.NotFound("渠道不存在");
+            var wasEnabled = ch.Enabled;
             Apply(ch, body, isCreate: false, opts.Value.Webhook);
             ch.UpdatedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
+            if (wasEnabled && !ch.Enabled)
+            {
+                await db.NotificationOutbox.Where(x => x.ChannelId == id && x.Status == 0)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, 3), ct);
+            }
             NodesEndpoints.Audit(lf, ctx, $"update channel {id}");
             return Results.Ok(ApiResponse.Ok(ToDto(ch)));
         });

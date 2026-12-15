@@ -73,12 +73,14 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
         {
             e.ToTable("TrafficDaily");
             e.HasKey(x => new { x.NodeId, x.Date });
+            e.HasIndex(x => x.Date).HasDatabaseName("IX_TrafficDaily_Date");
         });
 
         b.Entity<TrafficMonthly>(e =>
         {
             e.ToTable("TrafficMonthly");
             e.HasKey(x => new { x.NodeId, x.PeriodStart });
+            e.HasIndex(x => x.PeriodStart).HasDatabaseName("IX_TrafficMonthly_PeriodStart");
         });
 
         b.Entity<AlertState>(e =>
@@ -94,6 +96,7 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
             e.HasIndex(x => x.StartedAt).HasDatabaseName("IX_AlertEvents_StartedAt");
             e.HasIndex(x => new { x.NodeId, x.StartedAt }).HasDatabaseName("IX_AlertEvents_NodeId_StartedAt");
             e.HasIndex(x => x.Status).HasDatabaseName("IX_AlertEvents_Status");
+            e.HasIndex(x => new { x.Status, x.StartedAt }).HasDatabaseName("IX_AlertEvents_Status_StartedAt");
             e.HasOne<Node>().WithMany().HasForeignKey(x => x.NodeId).OnDelete(DeleteBehavior.SetNull);
         });
 
@@ -114,6 +117,7 @@ public sealed class SnmDbContext(DbContextOptions<SnmDbContext> options) : DbCon
             e.HasIndex(x => x.DeliveryId).IsUnique();
             e.HasIndex(x => new { x.Status, x.NextAttemptAt, x.ChannelId });
             e.HasIndex(x => new { x.ChannelId, x.EventId, x.Status, x.Id });
+            e.HasIndex(x => new { x.Status, x.CreatedAt }).HasDatabaseName("IX_NotificationOutbox_Status_CreatedAt");
             e.HasOne<AlertEvent>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
             e.HasOne<NotificationChannel>().WithMany().HasForeignKey(x => x.ChannelId).OnDelete(DeleteBehavior.Cascade);
         });

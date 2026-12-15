@@ -15,6 +15,7 @@ public sealed class AlertQueryService(IDbContextFactory<SnmDbContext> dbFactory)
     public static AlertQuery Parse(HttpRequest req, int? forcedNodeId = null)
     {
         var (pageNo, pageSize) = req.Paging();
+        if (pageSize == 0) pageSize = 200;
         return new AlertQuery(
             forcedNodeId ?? (int.TryParse(req.Query["nodeId"], out var n) ? n : null),
             int.TryParse(req.Query["rule"], out var r) ? r : null,
@@ -49,15 +50,22 @@ public sealed class AlertQueryService(IDbContextFactory<SnmDbContext> dbFactory)
         };
 
         var total = await query.CountAsync(ct);
-        if (q.PageSize > 0) query = query.Skip((q.PageNo - 1) * q.PageSize).Take(q.PageSize);
+        var effectivePageSize = q.PageSize <= 0 ? 200 : Math.Min(q.PageSize, 200);
+        query = query.Skip((q.PageNo - 1) * effectivePageSize).Take(effectivePageSize);
         var rows = await query.ToListAsync(ct);
         var ids = rows.Select(r => r.Id).ToArray();
-        var deliveries = ids.Length == 0 ? [] : await db.NotificationDeliveries.AsNoTracking().Where(d => d.EventId != null && ids.Contains(d.EventId.Value)).OrderBy(d => d.CreatedAt).ToListAsync(ct);
+        var deliveries = new List<NotificationDelivery>();
+        foreach (var chunk in ids.Chunk(500))
+        {
+            deliveries.AddRange(await db.NotificationDeliveries.AsNoTracking()
+                .Where(d => d.EventId != null && chunk.Contains(d.EventId.Value))
+                .OrderBy(d => d.CreatedAt).ToListAsync(ct));
+        }
         var byEvent = deliveries.GroupBy(d => d.EventId!.Value).ToDictionary(g => g.Key, g => g.ToList());
         return new PagedData<object>
         {
             PageData = rows.Select(r => ToDto(r, byEvent.GetValueOrDefault(r.Id))).ToList(),
-            Total = total, PageNo = q.PageNo, PageSize = q.PageSize,
+            Total = total, PageNo = q.PageNo, PageSize = effectivePageSize,
         };
     }
 

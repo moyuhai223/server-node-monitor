@@ -102,7 +102,7 @@ public class ProbeTests(MasterFactory factory) : IClassFixture<MasterFactory>
         Assert.DoesNotContain(assigned.Revision, Encoding.UTF8.GetString(bytes));
         {
             var snapshot = await publicConn.InvokeAsync<PublicSnapshotDto>(PublicHubMethods.GetSnapshot);
-            var route = snapshot.Nodes.Single(n => n.Id == id).Probes[0];
+            var route = snapshot.Nodes.Single(n => n.Id == id).Probes![0];
             Assert.Single(route.Points);
             var window = await publicConn.InvokeAsync<PublicProbeDto>("GetProbeWindow", id, target.Id);
             Assert.Equal(route.Stream, window.Stream); Assert.Equal(1, window.End);
@@ -118,7 +118,7 @@ public class ProbeTests(MasterFactory factory) : IClassFixture<MasterFactory>
         var hidden = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var observePolicy = publicConn.On<PublicSnapshotDto>("snapshot", snap =>
         {
-            if (!snap.Site.ShowProbes && snap.Nodes.Any(n => n.Id == id && n.Probes.Length == 0)) hidden.TrySetResult();
+            if (!snap.Site.ShowProbes && snap.Nodes.Any(n => n.Id == id && (snap.Nodes.Single(x => x.Id == id).Probes?.Length ?? 0) == 0)) hidden.TrySetResult();
         });
         (await admin.PatchJsonAsync("/api/settings", new { @public = new { showProbes = false } })).EnsureSuccessStatusCode();
         try
@@ -131,7 +131,7 @@ public class ProbeTests(MasterFactory factory) : IClassFixture<MasterFactory>
             });
             await publicConn.StopAsync(); await publicConn.StartAsync();
             var reconnect = await publicConn.InvokeAsync<PublicSnapshotDto>(PublicHubMethods.GetSnapshot);
-            Assert.Empty(reconnect.Nodes.Single(n => n.Id == id).Probes);
+            Assert.Empty(reconnect.Nodes.Single(n => n.Id == id).Probes!);
             Assert.Null(await publicConn.InvokeAsync<PublicProbeDto?>("GetProbeWindow", id, target.Id));
             Assert.True(probes.Accept(node, node.ConnectionId!, result, now.AddSeconds(710)));
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(12));

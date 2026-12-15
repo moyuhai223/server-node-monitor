@@ -143,6 +143,9 @@ namespace SNM.Master.Data.Migrations
                     b.HasIndex("NodeId", "StartedAt")
                         .HasDatabaseName("IX_AlertEvents_NodeId_StartedAt");
 
+                    b.HasIndex("Status", "StartedAt")
+                        .HasDatabaseName("IX_AlertEvents_Status_StartedAt");
+
                     b.ToTable("AlertEvents", (string)null);
                 });
 
@@ -796,6 +799,9 @@ namespace SNM.Master.Data.Migrations
 
                     b.HasIndex("EventId");
 
+                    b.HasIndex("Status", "CreatedAt")
+                        .HasDatabaseName("IX_NotificationOutbox_Status_CreatedAt");
+
                     b.HasIndex("Status", "NextAttemptAt", "ChannelId");
 
                     b.HasIndex("ChannelId", "EventId", "Status", "Id");
@@ -928,6 +934,9 @@ namespace SNM.Master.Data.Migrations
 
                     b.HasKey("NodeId", "Date");
 
+                    b.HasIndex("Date")
+                        .HasDatabaseName("IX_TrafficDaily_Date");
+
                     b.ToTable("TrafficDaily", (string)null);
                 });
 
@@ -967,6 +976,9 @@ namespace SNM.Master.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("NodeId", "PeriodStart");
+
+                    b.HasIndex("PeriodStart")
+                        .HasDatabaseName("IX_TrafficMonthly_PeriodStart");
 
                     b.ToTable("TrafficMonthly", (string)null);
                 });

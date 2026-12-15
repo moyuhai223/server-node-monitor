@@ -129,9 +129,10 @@ public sealed class NotificationOutboxTests : IAsyncLifetime
     public async Task ExhaustedRetriesAreRetainedWithoutFurtherSends()
     {
         await Channel("failure.invalid"); var d = Create(); d.RetryDelays = [TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero]; await Queue(d);
-        for (var i = 0; i < 4; i++) await Pump(d);
-        Assert.Equal(3, _handler.Requests.Count);
-        await using var db = _factory.CreateDbContext(); Assert.Equal(2, (await db.NotificationOutbox.SingleAsync()).Status); Assert.Equal(3, await db.NotificationDeliveries.CountAsync());
+        for (var i = 0; i < 5; i++) await Pump(d);
+        // 1 initial attempt + 3 retries (every delay slot in RetryDelays is used) = 4 total sends.
+        Assert.Equal(4, _handler.Requests.Count);
+        await using var db = _factory.CreateDbContext(); Assert.Equal(2, (await db.NotificationOutbox.SingleAsync()).Status); Assert.Equal(4, await db.NotificationDeliveries.CountAsync());
     }
     [Fact]
     public async Task MigrationFromPreviousReleasePreservesExistingData()

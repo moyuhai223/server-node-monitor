@@ -30,22 +30,27 @@ public sealed class NodeService(
 
     public async Task<PagedData<NodeDetailDto>> ListAsync(NodeListQuery q, CancellationToken ct)
     {
-        var ips = await LoadIpsAsync(null, ct);
+        var hasKeyword = !string.IsNullOrWhiteSpace(q.Keyword);
+        Dictionary<int, List<NodeIp>>? allIps = hasKeyword ? await LoadIpsAsync(null, ct) : null;
         IEnumerable<NodeRuntime> nodes = registry.All;
-        if (q.Status is { } st) nodes = nodes.Where(n => n.Status == st);
+        if (q.Status is { } st) nodes = nodes.Where(n => { lock (n.Sync) return n.Status == st; });
         if (q.Enabled is { } en) nodes = nodes.Where(n => n.Meta.Enabled == en);
-        if (!string.IsNullOrWhiteSpace(q.Keyword))
+        if (hasKeyword)
         {
-            var kw = q.Keyword.Trim();
+            var kw = q.Keyword!.Trim();
             nodes = nodes.Where(n =>
-                n.Meta.PublicName.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || (n.Meta.AdminRemark?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (n.Meta.Hostname?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
-                || n.RemoteIp.Contains(kw, StringComparison.OrdinalIgnoreCase)
-                || (ips.TryGetValue(n.Id, out var list) && list.Any(ip => ip.Address.Contains(kw, StringComparison.OrdinalIgnoreCase))));
+            {
+                string remoteIp;
+                lock (n.Sync) remoteIp = n.RemoteIp;
+                return n.Meta.PublicName.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || (n.Meta.AdminRemark?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || (n.Meta.Hostname?.Contains(kw, StringComparison.OrdinalIgnoreCase) ?? false)
+                    || remoteIp.Contains(kw, StringComparison.OrdinalIgnoreCase)
+                    || (allIps!.TryGetValue(n.Id, out var list) && list.Any(ip => ip.Address.Contains(kw, StringComparison.OrdinalIgnoreCase)));
+            });
         }
 
-        var items = nodes.Select(n => ToDetail(n, ips.GetValueOrDefault(n.Id) ?? [], includeNotes: false)).ToList();
+        var items = nodes.Select(n => ToDetail(n, allIps?.GetValueOrDefault(n.Id) ?? [], includeNotes: false)).ToList();
         var desc = string.Equals(q.SortDir, "desc", StringComparison.OrdinalIgnoreCase);
         Func<NodeDetailDto, object?> key = (q.SortBy ?? "sortOrder") switch
         {
@@ -60,6 +65,15 @@ public sealed class NodeService(
 
         var total = items.Count;
         if (q.PageSize > 0) items = items.Skip((q.PageNo - 1) * q.PageSize).Take(q.PageSize).ToList();
+        if (!hasKeyword && items.Count > 0)
+        {
+            var pageIps = await LoadIpsForNodesAsync(items.Select(x => x.Id).ToArray(), ct);
+            foreach (var item in items)
+            {
+                if (pageIps.TryGetValue(item.Id, out var ipList))
+                    item.Ips = ipList.Select(ip => new NodeIpDto { Address = ip.Address, Family = ip.Family, IsPublic = ip.IsPublic, Source = ip.Source, FirstSeenAt = ip.FirstSeenAt, LastSeenAt = ip.LastSeenAt }).ToArray();
+            }
+        }
         return new PagedData<NodeDetailDto> { PageData = items, Total = total, PageNo = q.PageNo, PageSize = q.PageSize };
     }
 
@@ -79,6 +93,19 @@ public sealed class NodeService(
         return rows.GroupBy(x => x.NodeId).ToDictionary(g => g.Key, g => g.ToList());
     }
 
+    private async Task<Dictionary<int, List<NodeIp>>> LoadIpsForNodesAsync(int[] nodeIds, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var result = new Dictionary<int, List<NodeIp>>();
+        foreach (var chunk in nodeIds.Chunk(500))
+        {
+            var rows = await db.NodeIps.AsNoTracking().Where(x => chunk.Contains(x.NodeId))
+                .OrderBy(x => x.Family).ThenByDescending(x => x.IsPublic).ThenBy(x => x.Address).ToListAsync(ct);
+            foreach (var g in rows.GroupBy(x => x.NodeId)) result[g.Key] = g.ToList();
+        }
+        return result;
+    }
+
     public NodeDetailDto ToDetail(NodeRuntime n, List<NodeIp> ips, bool includeNotes)
     {
         var meta = n.Meta;
@@ -86,7 +113,26 @@ public sealed class NodeService(
         var live = n.Live;
         var tz = BillingPeriod.ResolveTimeZone(meta.TimeZoneId, settings.Snapshot.TimeZoneId);
         var todayLocal = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, settings.Snapshot.TimeZone));
-        var billed = BillingPeriod.Billed(n.Traffic.PerRx, n.Traffic.PerTx, meta.TrafficCountMode);
+        byte status;
+        bool connected;
+        DateTime? lastSeen, statusChanged, bootTime;
+        string remoteIp;
+        DateOnly periodStart, periodEnd;
+        long perRx, perTx;
+        lock (n.Sync)
+        {
+            status = n.Status;
+            connected = n.Connected;
+            lastSeen = n.LastSeenAt;
+            statusChanged = n.StatusChangedAt;
+            bootTime = n.BootTimeUtc;
+            remoteIp = n.RemoteIp;
+            periodStart = n.Traffic.PeriodStart;
+            periodEnd = n.Traffic.PeriodEnd;
+            perRx = n.Traffic.PerRx;
+            perTx = n.Traffic.PerTx;
+        }
+        var billed = BillingPeriod.Billed(perRx, perTx, meta.TrafficCountMode);
         var dto = new NodeDetailDto
         {
             Id = meta.Id,
@@ -106,14 +152,14 @@ public sealed class NodeService(
             {
                 Hostname = meta.Hostname, Os = meta.Os, OsIcon = PublicOsLabel.Describe(meta.Os).Icon, Kernel = meta.Kernel, Arch = meta.Arch, CpuModel = meta.CpuModel, CpuCores = meta.CpuCores,
                 MemTotalMb = meta.MemTotalMb, SwapTotalMb = meta.SwapTotalMb, Disks = n.Disks.Select(NodeDiskDto.From).ToArray(),
-                NetIfs = meta.NetIfs, Virt = meta.Virt, AgentVersion = meta.AgentVersion, ProtocolVersion = meta.ProtocolVersion, BootTimeUtc = n.BootTimeUtc,
+                NetIfs = meta.NetIfs, Virt = meta.Virt, AgentVersion = meta.AgentVersion, ProtocolVersion = meta.ProtocolVersion, BootTimeUtc = bootTime,
             },
             Ips = ips.Select(ip => new NodeIpDto { Address = ip.Address, Family = ip.Family, IsPublic = ip.IsPublic, Source = ip.Source, FirstSeenAt = ip.FirstSeenAt, LastSeenAt = ip.LastSeenAt }).ToArray(),
-            RemoteIp = n.RemoteIp.Length > 0 ? n.RemoteIp : meta.LastRemoteIp,
+            RemoteIp = remoteIp.Length > 0 ? remoteIp : meta.LastRemoteIp,
             State = new NodeStateDto
             {
-                Status = n.Status, Connected = n.Connected, FirstSeenAt = meta.FirstSeenAt, LastSeenAt = n.LastSeenAt ?? meta.LastSeenAt,
-                LastRegisterAt = meta.LastRegisterAt, StatusChangedAt = n.StatusChangedAt ?? meta.StatusChangedAt,
+                Status = status, Connected = connected, FirstSeenAt = meta.FirstSeenAt, LastSeenAt = lastSeen ?? meta.LastSeenAt,
+                LastRegisterAt = meta.LastRegisterAt, StatusChangedAt = statusChanged ?? meta.StatusChangedAt,
                 UptimeSec = live?.UptimeSec ?? 0,
             },
             Live = live is null ? null : new NodeLiveDto
@@ -124,7 +170,7 @@ public sealed class NodeService(
             Traffic = new NodeTrafficDto
             {
                 LimitBytes = meta.TrafficLimitBytes, CountMode = meta.TrafficCountMode, ResetDay = meta.TrafficResetDay,
-                PeriodStart = n.Traffic.PeriodStart, PeriodEnd = n.Traffic.PeriodEnd, RxBytes = n.Traffic.PerRx, TxBytes = n.Traffic.PerTx,
+                PeriodStart = periodStart, PeriodEnd = periodEnd, RxBytes = perRx, TxBytes = perTx,
                 BilledBytes = billed, Pct = meta.TrafficLimitBytes > 0 ? Math.Round(billed * 100.0 / meta.TrafficLimitBytes, 1) : null, TimeZoneId = tz.Id,
             },
             Finance = new NodeFinanceDto

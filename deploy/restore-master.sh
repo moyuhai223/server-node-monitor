@@ -1,14 +1,16 @@
 #!/bin/sh
 # Offline restore for a standard SNM systemd install. Run on the Master host as root.
+# For Docker installs, stop the container and run:
+#   docker run --rm -v <data-volume>:/data ghcr.io/<owner>/snm-master:latest restore --data-dir /data --file /data/backups/@@KIND@@/@@ID@@.db
 set -eu
 umask 077
 [ "$(id -u)" = 0 ] || { echo 'Run this script as root on the Master host.' >&2; exit 1; }
 DATA=@@DATA@@
-FILE=${1:-"$DATA/backups/manual/@@ID@@.db"}
-BIN=/opt/snm-master/snm-master
-UNIT=snm-master.service
-run() { runuser -u snm-master -- "$BIN" restore --data-dir "$DATA" "$@"; }
-cd /opt/snm-master
+FILE=${1:-"$DATA/backups/@@KIND@@/@@ID@@.db"}
+BIN=${SNM_BIN:-/opt/snm-master/snm-master}
+UNIT=${SNM_UNIT:-snm-master.service}
+run() { runuser -u snm-master -- env HOME="$DATA" DOTNET_BUNDLE_EXTRACT_BASE_DIR="$DATA/.net" "$BIN" restore --data-dir "$DATA" "$@"; }
+cd "$(dirname "$BIN")"
 run --file "$FILE" --dry-run
 systemctl is-active --quiet "$UNIT" || { echo 'Service is not active; use the offline CLI directly.' >&2; exit 1; }
 printf 'Type RESTORE to stop the Master and replace its database: '
