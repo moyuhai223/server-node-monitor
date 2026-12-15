@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.StaticFiles;
 using SNM.Master.Services;
 
@@ -11,6 +12,16 @@ public sealed class ThemeMiddleware(RequestDelegate next, ThemeService themes)
 {
     private static readonly string[] Reserved = ["/api", "/hubs", "/admin", "/vendor", "/install", "/healthz"];
     private static readonly FileExtensionContentTypeProvider ContentTypes = new();
+    private static readonly Regex HeadOpenTag = new(@"<head(?:\s[^>]*)?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex BaseTag = new(@"<base\b", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string InjectBaseTag(string html, string themeId)
+    {
+        if (BaseTag.IsMatch(html)) return html;
+        var baseTag = $"<base href=\"/themes/{themeId}/\">";
+        var match = HeadOpenTag.Match(html);
+        return match.Success ? html.Insert(match.Index + match.Length, baseTag) : baseTag + html;
+    }
 
     public async Task InvokeAsync(HttpContext ctx)
     {
@@ -73,13 +84,7 @@ public sealed class ThemeMiddleware(RequestDelegate next, ThemeService themes)
         if (HttpMethods.IsHead(ctx.Request.Method)) return;
         if (isEntry && !mounted)
         {
-            var html = await File.ReadAllTextAsync(file, ctx.RequestAborted);
-            if (!html.Contains("<base ", StringComparison.OrdinalIgnoreCase))
-            {
-                var baseTag = $"<base href=\"/themes/{theme.Id}/\">";
-                var headIdx = html.IndexOf("<head>", StringComparison.OrdinalIgnoreCase);
-                html = headIdx >= 0 ? html.Insert(headIdx + "<head>".Length, baseTag) : baseTag + html;
-            }
+            var html = InjectBaseTag(await File.ReadAllTextAsync(file, ctx.RequestAborted), theme.Id);
             await ctx.Response.WriteAsync(html, ctx.RequestAborted);
             return;
         }

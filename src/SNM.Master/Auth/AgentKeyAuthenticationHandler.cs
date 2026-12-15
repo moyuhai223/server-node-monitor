@@ -7,9 +7,9 @@ using SNM.Master.Runtime;
 
 namespace SNM.Master.Auth;
 
-/// <summary>Authenticates agents by the X-SNM-Agent-Key header (or access_token query for debugging) against the node registry.</summary>
+/// <summary>Authenticates agents by the X-SNM-Agent-Key header (or access_token query in Development only) against the node registry.</summary>
 public sealed class AgentKeyAuthenticationHandler(
-    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory loggerFactory, UrlEncoder encoder, NodeRegistry registry)
+    IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory loggerFactory, UrlEncoder encoder, NodeRegistry registry, IHostEnvironment env)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, loggerFactory, encoder)
 {
     public const string SchemeName = "AgentKey";
@@ -18,7 +18,8 @@ public sealed class AgentKeyAuthenticationHandler(
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         string? key = Request.Headers[ProtocolConstants.AgentKeyHeader].FirstOrDefault();
-        if (string.IsNullOrEmpty(key)) key = Request.Query[ProtocolConstants.AgentKeyQueryParam].FirstOrDefault();
+        if (string.IsNullOrEmpty(key) && env.IsDevelopment())
+            key = Request.Query[ProtocolConstants.AgentKeyQueryParam].FirstOrDefault();
         if (string.IsNullOrEmpty(key)) return Task.FromResult(AuthenticateResult.NoResult());
 
         if (!Tokens.IsAgentKeyFormat(key))

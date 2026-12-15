@@ -20,6 +20,7 @@ public sealed class BackupSchedulerService(DatabaseBackups backups, SettingsServ
     // Internal state lives outside editable setting definitions. State and notification rows commit together.
     private const string StateKey = "internal.backupRun";
     private readonly SemaphoreSlim _tick = new(1, 1);
+    private volatile bool _maybeOpenIncident = true;
     protected override TimeSpan Period => TimeSpan.FromMinutes(1);
     protected override Task TickAsync(DateTime now, CancellationToken ct) => RunDueAsync(now, ct);
 
@@ -32,12 +33,21 @@ public sealed class BackupSchedulerService(DatabaseBackups backups, SettingsServ
 
     internal async Task RunDueAsync(DateTime now, CancellationToken ct)
     {
-        if (!settings.Snapshot.AutoBackupEnabled || !await _tick.WaitAsync(0, ct)) return;
+        if (!settings.Snapshot.AutoBackupEnabled)
+        {
+            if (_maybeOpenIncident && await _tick.WaitAsync(0, ct))
+            {
+                try { await CloseOpenIncidentIfDisabledAsync(now, ct); }
+                finally { _tick.Release(); }
+            }
+            return;
+        }
+        if (!await _tick.WaitAsync(0, ct)) return;
         try
         {
             var cfg = settings.Snapshot;
             var local = TimeZoneInfo.ConvertTimeFromUtc(now, cfg.TimeZone);
-            if (!cfg.AutoBackupEnabled) return;
+            if (!cfg.AutoBackupEnabled) { await CloseOpenIncidentIfDisabledAsync(now, ct); return; }
             var state = await StatusAsync(ct);
             var day = DateOnly.FromDateTime(local);
             if (local.Hour < cfg.AutoBackupHour)
@@ -103,5 +113,36 @@ public sealed class BackupSchedulerService(DatabaseBackups backups, SettingsServ
         row.UpdatedAt = now;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        _maybeOpenIncident = incident is not null;
+    }
+
+    private async Task CloseOpenIncidentIfDisabledAsync(DateTime now, CancellationToken ct)
+    {
+        if (settings.Snapshot.AutoBackupEnabled) return;
+        var state = await StatusAsync(ct);
+        if (state.OpenEventId is null && state.LastError is null && state.PendingDay is null && state.RetryUtc is null)
+        {
+            _maybeOpenIncident = false;
+            return;
+        }
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (state.OpenEventId is { } incident)
+        {
+            var ev = await db.AlertEvents.FindAsync([incident], ct);
+            if (ev is not null && ev.Status == AlertEventStatus.Firing)
+            {
+                ev.Status = AlertEventStatus.Resolved;
+                ev.ResolvedAt = now;
+            }
+        }
+        var next = new BackupRunState(state.CompletedDay, state.LastAttemptUtc, state.LastSuccessUtc);
+        var row = await db.Settings.FindAsync([StateKey], ct);
+        if (row is null) { row = new Setting { Key = StateKey }; db.Settings.Add(row); }
+        row.Value = JsonSerializer.Serialize(next);
+        row.UpdatedAt = now;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        _maybeOpenIncident = false;
     }
 }

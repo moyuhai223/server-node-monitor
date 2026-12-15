@@ -28,7 +28,7 @@ export function setupInterceptors(axiosInstance) {
     const code = data?.code ?? status
 
     // expired access token: refresh once (single flight via HttpOnly cookie) and replay the request
-    const isAuthCall = /\/auth\/(login|refresh)$/.test(config?.url || '')
+    const isAuthCall = /\/auth\/(?:login|refresh)$/.test(config?.url || '')
     if (status === 401 && code === 401 && !isAuthCall && !config._retried) {
       try {
         const token = await refreshAccessToken()

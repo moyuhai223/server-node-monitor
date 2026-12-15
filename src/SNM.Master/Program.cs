@@ -28,10 +28,12 @@ var hostArgs = restoreCommand ? Array.Empty<string>() : args;
 var builder = WebApplication.CreateBuilder(hostArgs);
 
 // ---- 1. configuration: appsettings -> appsettings.{Env} -> env (Snm__*) -> SNM_* aliases -> command line (docs/DESIGN.md 5-6)
-builder.Configuration.AddInMemoryCollection(EnvAlias.Read(Environment.GetEnvironmentVariable));
+builder.Configuration.AddInMemoryCollection(EnvAlias.Read(Environment.GetEnvironmentVariable, builder.Configuration));
 builder.Configuration.AddCommandLine(hostArgs);
 var snm = builder.Configuration.GetSection(SnmOptions.Section).Get<SnmOptions>() ?? new SnmOptions();
+NormalizeSnmLists(snm, builder.Configuration);
 builder.Services.Configure<SnmOptions>(builder.Configuration.GetSection(SnmOptions.Section));
+builder.Services.PostConfigure<SnmOptions>(o => NormalizeSnmLists(o, builder.Configuration));
 
 // ---- 2. options validation + data directories
 var paths = new DataPaths(Path.IsPathRooted(snm.DataDir) ? snm.DataDir : Path.Combine(builder.Environment.ContentRootPath, snm.DataDir));
@@ -110,6 +112,7 @@ builder.Services.AddSingleton<LiveSnapshotBuilder>();
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<AdminUserService>();
 builder.Services.AddSingleton<AdminSessionState>();
+builder.Services.AddSingleton<AdminHubTicketService>();
 builder.Services.AddSingleton<AdminLiveClients>();
 builder.Services.AddSingleton<NodeService>();
 builder.Services.AddSingleton<InstallScriptService>();
@@ -139,18 +142,38 @@ builder.Services.AddHostedService<GeoIpRefreshService>();
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer()
     .AddScheme<AuthenticationSchemeOptions, AgentKeyAuthenticationHandler>(AgentKeyAuthenticationHandler.SchemeName, null);
-builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<JwtTokenService, AdminUserService>((o, jwt, users) =>
+builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme).Configure<JwtTokenService, AdminUserService, AdminHubTicketService>((o, jwt, users, hubTickets) =>
 {
     o.TokenValidationParameters = jwt.ValidationParameters;
     o.MapInboundClaims = false;
     o.Events = new JwtBearerEvents
     {
-        OnMessageReceived = ctx =>
+        OnMessageReceived = async ctx =>
         {
-            // browsers cannot set headers on WebSockets: SignalR appends ?access_token=
-            if (ctx.Request.Path.StartsWithSegments(HubRoutes.Admin) && ctx.Request.Query.TryGetValue("access_token", out var token) && !string.IsNullOrEmpty(token))
-                ctx.Token = token;
-            return Task.CompletedTask;
+            if (!ctx.Request.Path.StartsWithSegments(HubRoutes.Admin)) return;
+            // Prefer single-use /api/auth/hub-ticket so long-lived JWTs never land in proxy query logs.
+            var raw = ctx.Request.Query.TryGetValue("access_token", out var q) && !string.IsNullOrEmpty(q) ? q.ToString() : null;
+            if (raw is null && ctx.Request.Headers.Authorization.FirstOrDefault() is { } authHeader
+                && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = authHeader["Bearer ".Length..].Trim();
+            }
+            if (string.IsNullOrEmpty(raw)) return;
+            if (raw.StartsWith(AdminHubTicketService.TicketPrefix, StringComparison.Ordinal))
+            {
+                if (hubTickets.TryRedeem(raw, out var userId, out var version, out var principal)
+                    && await users.GetTokenVersionAsync(userId, ctx.HttpContext.RequestAborted) == version)
+                {
+                    ctx.Principal = principal;
+                    ctx.Success();
+                }
+                else
+                {
+                    ctx.Fail("invalid or expired hub ticket");
+                }
+                return;
+            }
+            ctx.Token = raw;
         },
         OnTokenValidated = async ctx =>
         {
@@ -303,6 +326,17 @@ try
 }
 finally { if (bootTrial.Pending) await app.StopAsync(); }
 await app.WaitForShutdownAsync();
+
+static void NormalizeSnmLists(SnmOptions o, IConfiguration config)
+{
+    var proxiesSection = config.GetSection("Snm:KnownProxies");
+    var hasProxyKey = proxiesSection.Exists() || proxiesSection.GetChildren().Any();
+    o.KnownProxies = hasProxyKey
+        ? o.KnownProxies.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray()
+        : [.. SnmOptions.DefaultKnownProxies];
+    o.KnownNetworks = o.KnownNetworks.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+    o.Webhook.AllowedCidrs = o.Webhook.AllowedCidrs.Where(s => !string.IsNullOrWhiteSpace(s)).ToArray();
+}
 
 /// <summary>Exposed for WebApplicationFactory-based integration tests.</summary>
 public partial class Program;

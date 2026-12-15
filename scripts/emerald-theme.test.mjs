@@ -41,7 +41,9 @@ test('release and Docker build the optional source with a frozen lockfile', asyn
   assert.ok(build.includes('run build)'));
   assert.match(build,/install --frozen-lockfile --ignore-scripts/);
   assert.match(docker,/pnpm install --frozen-lockfile --ignore-scripts/);
-  assert.equal(workflow.split('package_json_file: web/emerald-snm/package.json').length - 1,2);
+  assert.equal(workflow.split('package_json_file: web/emerald-snm/package.json').length - 1,1);
+  assert.match(workflow,/name:\s*snm-web-assets/);
+  assert.match(workflow,/download-artifact@v4[\s\S]*name:\s*snm-web-assets/);
 });
 
 

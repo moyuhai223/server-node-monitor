@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Reflection;
@@ -13,13 +14,14 @@ namespace SNM.Master.Services;
 
 public sealed record InstallScriptInfo(string Os, string Token, DateTime ExpiresAt, string Url, string OneLiner, string UninstallOneLiner, string Script);
 
-/// <summary>One-click installer generation (docs/API.md 4.10-4.11, docs/DEPLOY.md 4): short-lived tokens + rendered templates.</summary>
+/// <summary>One-click installer generation (docs/API.md 4.10-4.11, docs/DEPLOY.md 4): short-lived hashed tokens + rendered templates.</summary>
 public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFactory, NodeRegistry registry, SettingsService settings, ILogger<InstallScriptService> logger)
 {
     private static readonly Regex UrlRule = new(@"^https?://[A-Za-z0-9.\-:/_\[\]%~]+$", RegexOptions.Compiled);
     private static readonly Regex KeyRule = new(@"^snmk_[A-Za-z0-9_-]{43}$", RegexOptions.Compiled);
     private static readonly string ShTemplate = LoadResource("install-agent.sh");
     private static readonly string Ps1Template = LoadResource("install-agent.ps1");
+    private readonly ConcurrentDictionary<int, (string PlainToken, string TokenHash, DateTime ExpiresAt)> _recentPlainTokens = new();
 
     public static string MasterVersion { get; } =
         (typeof(InstallScriptService).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.0.0").Split('+')[0];
@@ -55,41 +57,53 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
     public async Task<InstallScriptInfo> IssueAsync(int nodeId, string? os, bool renew, HttpRequest request, CancellationToken ct)
     {
         var node = registry.Get(nodeId) ?? throw ApiException.NodeNotFound();
+        if (!node.Meta.Enabled) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "节点已禁用，无法生成安装脚本");
         var baseUrl = ResolveBaseUrl(request);
         if (settings.Snapshot.ReleaseBaseUrl.Length == 0) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "请先在系统设置中填写探针下载地址 agent.releaseBaseUrl");
         os = NormalizeOs(os);
         var now = DateTime.UtcNow;
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var token = renew ? null : await db.InstallTokens.Where(x => x.NodeId == nodeId && x.ExpiresAt > now.AddMinutes(30)).OrderByDescending(x => x.ExpiresAt).FirstOrDefaultAsync(ct);
-        if (token is null)
+        string plainToken;
+        DateTime expiresAt;
+        if (!renew && _recentPlainTokens.TryGetValue(nodeId, out var cached) && cached.ExpiresAt > now.AddMinutes(30)
+            && await db.InstallTokens.AnyAsync(x => x.NodeId == nodeId && x.Token == cached.TokenHash && x.ExpiresAt > now.AddMinutes(30), ct))
         {
-            token = new InstallToken
+            plainToken = cached.PlainToken;
+            expiresAt = cached.ExpiresAt;
+        }
+        else
+        {
+            plainToken = Tokens.RandomBase64Url();
+            var hash = Tokens.Sha256Base64Url(plainToken);
+            expiresAt = now.AddHours(Math.Clamp(settings.Snapshot.InstallTokenTtlHours, 1, 168));
+            db.InstallTokens.Add(new InstallToken
             {
                 NodeId = nodeId,
-                Token = Tokens.RandomBase64Url(),
+                Token = hash,
                 CreatedAt = now,
-                ExpiresAt = now.AddHours(Math.Clamp(settings.Snapshot.InstallTokenTtlHours, 1, 168)),
-            };
-            db.InstallTokens.Add(token);
+                ExpiresAt = expiresAt,
+            });
             await db.SaveChangesAsync(ct);
-            logger.LogInformation("Issued install token for node {NodeId} ({Name}), valid until {Exp:u}", nodeId, node.Meta.PublicName, token.ExpiresAt);
+            _recentPlainTokens[nodeId] = (plainToken, hash, expiresAt);
+            logger.LogInformation("Issued install token for node {NodeId} ({Name}), valid until {Exp:u}", nodeId, node.Meta.PublicName, expiresAt);
         }
 
-        var url = $"{baseUrl}/install/{token.Token}";
+        var url = $"{baseUrl}/install/{plainToken}";
         var script = Render(os, node.Meta, baseUrl);
         var (oneLiner, uninstall) = os == "windows"
             ? ($"irm \"{url}?os=windows\" | iex", $"$env:SNM_UNINSTALL = \"1\"; irm \"{url}?os=windows\" | iex")
             : ($"curl -fsSL {url} | bash", $"curl -fsSL {url} | bash -s -- uninstall");
-        return new InstallScriptInfo(os, token.Token, token.ExpiresAt, url, oneLiner, uninstall, script);
+        return new InstallScriptInfo(os, plainToken, expiresAt, url, oneLiner, uninstall, script);
     }
 
     /// <summary>Public endpoint: returns the rendered script for a valid token, null when invalid/expired.</summary>
     public async Task<string?> RenderByTokenAsync(string token, string? os, string? remoteIp, HttpRequest request, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(token) || token.Length > 64) return null;
+        var hash = Tokens.Sha256Base64Url(token);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var row = await db.InstallTokens.FirstOrDefaultAsync(x => x.Token == token, ct);
+        var row = await db.InstallTokens.FirstOrDefaultAsync(x => x.Token == hash, ct);
         var now = DateTime.UtcNow;
         if (row is null || row.ExpiresAt <= now) return null;
         var node = registry.Get(row.NodeId);

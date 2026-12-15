@@ -64,6 +64,13 @@ public static class AuthEndpoints
 
         var auth = app.MapGroup("/api").RequireAuthorization("Admin");
 
+        auth.MapPost("/auth/hub-ticket", (HttpContext ctx, AdminHubTicketService tickets) =>
+        {
+            var ticket = tickets.Issue(ctx.User, out var expiresIn);
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(ApiResponse.Ok(new { ticket, expiresIn }));
+        });
+
         auth.MapPost("/auth/logout", async (LogoutRequest? req, HttpContext ctx, JwtTokenService jwt, AdminUserService users, CancellationToken ct) =>
         {
             var userId = ctx.UserId();

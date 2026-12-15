@@ -8,7 +8,7 @@ using SNM.Master.Options;
 namespace SNM.Master.Services;
 
 /// <summary>Offline country lookup using numeric CSV ranges and an atomically published cache generation.</summary>
-public sealed class GeoIpService(IOptions<SnmOptions> options, IHttpClientFactory httpFactory, SettingsService settings, ILogger<GeoIpService> logger)
+public sealed class GeoIpService(IOptions<SnmOptions> options, IHttpClientFactory httpFactory, SettingsService settings, ILogger<GeoIpService> logger, DataPaths? paths = null)
 {
     private sealed class Table<T>(T[] starts, T[] ends, string[] cc) where T : struct, IComparable<T>
     {
@@ -47,7 +47,7 @@ public sealed class GeoIpService(IOptions<SnmOptions> options, IHttpClientFactor
     }
     private string Source => $"{BaseUrl}/{Dataset}";
 
-    private string GeoDir => Path.Combine(options.Value.DataDir, "geoip");
+    private string GeoDir => paths?.GeoIpDir ?? Path.Combine(options.Value.DataDir, "geoip");
     private string MetaPath => Path.Combine(GeoDir, "meta.json");
     private string GenerationDir(string generation) => Guid.TryParseExact(generation, "N", out _)
         ? Path.Combine(GeoDir, "generation-" + generation)

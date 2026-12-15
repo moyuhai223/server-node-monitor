@@ -1,5 +1,5 @@
 <template>
-  <BackupSchedule @download="item => download(item, { scheduled: true })" />
+  <BackupSchedule @download="item => download(item, { scheduled: true })" @script="item => download(item, { scheduled: true, script: true })" />
   <n-card title="数据库备份" size="small">
     <n-alert type="warning" title="备份含私密数据" :bordered="false">
       快照仅包含 SQLite 数据库，不含主题文件、配置文件或密钥文件。下载后请妥善保管；恢复需要停机操作，后台不会覆盖运行中的数据库。

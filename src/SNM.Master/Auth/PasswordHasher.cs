@@ -55,6 +55,9 @@ public static class Tokens
 
     public static string Sha256Base64(string value) => Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
+    /// <summary>SHA-256 digest as base64url (43 chars, no padding).</summary>
+    public static string Sha256Base64Url(string value) => Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+
     /// <summary>snmk_ + 43 base64url chars.</summary>
     public static string NewAgentKey() => SNM.Contracts.ProtocolConstants.AgentKeyPrefix + RandomBase64Url();
 

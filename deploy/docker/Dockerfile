@@ -6,12 +6,12 @@
 FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 RUN apk add --no-cache bash
 WORKDIR /src
-COPY web/admin/package.json web/admin/package-lock.json* web/admin/
-COPY web/sdk/package.json web/sdk/package-lock.json* web/sdk/
+COPY web/admin/package.json web/admin/package-lock.json web/admin/
+COPY web/sdk/package.json web/sdk/package-lock.json web/sdk/
 COPY web/emerald-snm/package.json web/emerald-snm/pnpm-lock.yaml web/emerald-snm/
 RUN corepack enable && corepack prepare pnpm@10.5.2 --activate
-RUN cd web/admin && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
- && cd ../sdk && (npm ci --no-audit --no-fund || npm install --no-audit --no-fund) \
+RUN cd web/admin && npm ci --no-audit --no-fund \
+ && cd ../sdk && npm ci --no-audit --no-fund \
  && cd ../emerald-snm && pnpm install --frozen-lockfile --ignore-scripts
 COPY web/ web/
 COPY scripts/build-web.sh scripts/
@@ -36,11 +36,13 @@ WORKDIR /app
 COPY --from=build /app .
 ENV SNM_LISTEN=http://0.0.0.0:5080 \
     SNM_DATA_DIR=/data \
-    SNM_KNOWN_NETWORKS=172.16.0.0/12,10.0.0.0/8,192.168.0.0/16 \
+    SNM_KNOWN_NETWORKS=172.16.0.0/12 \
     ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_gcServer=0
 RUN mkdir -p /data && chown $APP_UID:$APP_UID /data
 VOLUME /data
 EXPOSE 5080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5080 && printf 'GET /healthz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
 USER $APP_UID
 ENTRYPOINT ["dotnet", "snm-master.dll"]

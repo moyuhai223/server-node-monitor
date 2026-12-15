@@ -15,8 +15,10 @@ public sealed class SnmOptions
     /// <summary>Seed for the site.publicBaseUrl setting (only applied when the setting is empty).</summary>
     public string PublicBaseUrl { get; set; } = "";
 
-    /// <summary>Reverse proxies whose X-Forwarded-* headers are trusted.</summary>
-    public string[] KnownProxies { get; set; } = ["127.0.0.1", "::1"];
+    public static readonly string[] DefaultKnownProxies = ["127.0.0.1", "::1"];
+
+    /// <summary>Reverse proxies whose X-Forwarded-* headers are trusted. Default empty on the POCO so ConfigurationBinder replaces rather than appends.</summary>
+    public string[] KnownProxies { get; set; } = [];
 
     /// <summary>Trusted proxy networks in CIDR form (e.g. Docker bridge).</summary>
     public string[] KnownNetworks { get; set; } = [];

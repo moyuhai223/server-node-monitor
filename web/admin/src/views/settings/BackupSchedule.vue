@@ -15,8 +15,16 @@
     <n-empty v-if="!items.length" :description="listUnavailable ? '无法读取自动备份目录' : '尚无自动备份'" />
     <n-list v-else bordered>
       <n-list-item v-for="item in items" :key="item.id">
-        {{ item.id }} · {{ (item.bytes / 1048576).toFixed(2) }} MiB
-        <template #suffix><n-button size="small" @click="emit('download', item)">下载自动备份</n-button></template>
+        <div>{{ item.id }} · {{ (item.bytes / 1048576).toFixed(2) }} MiB</div>
+        <div v-if="checks[item.id]" class="mt-4 text-12">数据库版本 {{ checks[item.id].schema }} · {{ checks[item.id].needsMigration ? '兼容，首次启动将迁移' : '与当前 Master 一致' }}。停服恢复前仍需完整校验。</div>
+        <template #suffix>
+          <n-space>
+            <n-button size="small" @click="emit('download', item)">下载自动备份</n-button>
+            <n-button size="small" @click="inspect(item)">检查兼容性</n-button>
+            <n-button size="small" @click="emit('script', item)">下载离线恢复脚本</n-button>
+            <n-button size="small" type="error" secondary @click="remove(item)">删除</n-button>
+          </n-space>
+        </template>
       </n-list-item>
     </n-list>
   </n-card>
@@ -25,15 +33,31 @@
 <script setup>
 import { request } from '@/utils'
 
-const emit = defineEmits(['download'])
+const emit = defineEmits(['download', 'script'])
 const policy = ref(null)
 const zone = ref('')
 const items = ref([])
+const checks = ref({})
 const status = ref({})
 const saving = ref(false)
 const loading = ref(false)
 const listUnavailable = ref(false)
 const time = value => value ? new Date(value).toLocaleString() : '—'
+async function inspect(item) {
+  checks.value[item.id] = (await request.get(`/system/backups/scheduled/${item.id}/compatibility`)).data
+}
+function remove(item) {
+  $dialog.confirm({
+    title: '删除自动备份',
+    type: 'warning',
+    content: `删除 ${item.id} 的定时备份快照？此操作不可撤销。`,
+    async confirm() {
+      await request.delete(`/system/backups/scheduled/${item.id}`)
+      delete checks.value[item.id]
+      await refresh()
+    },
+  })
+}
 async function refresh() {
   loading.value = true
   try {

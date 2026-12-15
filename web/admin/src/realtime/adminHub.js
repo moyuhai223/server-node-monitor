@@ -2,7 +2,7 @@ import * as signalR from '@microsoft/signalr'
 import { MessagePackHubProtocol } from '@microsoft/signalr-protocol-msgpack'
 
 /** Admin hub connection (docs/PROTOCOL.md 6): JWT via accessTokenFactory, MessagePack, custom retry policy. */
-export function createAdminHub({ getToken, onSnapshot, onBatch, onAlert, onNodesChanged, onState }) {
+export function createAdminHub({ getToken, onSnapshot, onBatch, onAlert, onNodesChanged, onState, onClose }) {
   const connection = new signalR.HubConnectionBuilder()
     .withUrl('/hubs/admin', {
       accessTokenFactory: getToken,
@@ -28,6 +28,9 @@ export function createAdminHub({ getToken, onSnapshot, onBatch, onAlert, onNodes
       console.warn('GetSnapshot after reconnect failed', e)
     }
   })
-  connection.onclose(() => onState('disconnected'))
+  connection.onclose((err) => {
+    onState('disconnected')
+    onClose?.(err)
+  })
   return connection
 }

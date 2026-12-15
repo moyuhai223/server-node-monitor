@@ -30,7 +30,7 @@ public static class EnvAlias
         ("SNM_WEBHOOK_ALLOWED_CIDRS", "Snm:Webhook:AllowedCidrs"),
     ];
 
-    public static IEnumerable<KeyValuePair<string, string?>> Read(Func<string, string?> getEnv)
+    public static IEnumerable<KeyValuePair<string, string?>> Read(Func<string, string?> getEnv, IConfiguration? existing = null)
     {
         foreach (var (env, key) in Scalars)
         {
@@ -41,9 +41,17 @@ public static class EnvAlias
         foreach (var (env, key) in Lists)
         {
             var v = getEnv(env);
-            if (string.IsNullOrWhiteSpace(v)) continue;
+            if (v is null) continue;
             var parts = v.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            // Clear inherited entries beyond the provided ones by writing the exact list.
+            // Clear inherited entries from lower-precedence providers (e.g. appsettings.json defaults) beyond the new list length.
+            if (existing is not null)
+            {
+                foreach (var child in existing.GetSection(key).GetChildren())
+                {
+                    if (!int.TryParse(child.Key, out var idx) || idx < 0 || idx >= parts.Length)
+                        yield return new($"{key}:{child.Key}", null);
+                }
+            }
             for (var i = 0; i < parts.Length; i++) yield return new($"{key}:{i}", parts[i]);
         }
     }
