@@ -1,16 +1,16 @@
+mod live;
 mod notify;
 mod ops;
-use crate::{Error, Result, auth, geo::Locator, now, snapshots, store, system};
+use crate::{
+    Error, Result, auth, dashboard::Dashboard, geo::Locator, now, snapshots, store, system,
+};
 use axum::{
     Form, Json, Router,
     body::Bytes,
     extract::{ConnectInfo, DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, header},
     middleware::{self, Next},
-    response::{
-        Html, Redirect, Sse,
-        sse::{Event, KeepAlive},
-    },
+    response::{Html, Redirect},
     routing::{get, post},
 };
 use axum::{
@@ -20,10 +20,7 @@ use axum::{
 use chrono::Utc;
 use lm_core::{Config, Coordinates, MAX_REPORT, Placement, REPORT_PATH};
 use serde::Deserialize;
-use std::{convert::Infallible, time::Duration};
 use std::{net::SocketAddr, sync::Arc};
-use tokio::sync::watch;
-use tokio_stream::{StreamExt, wrappers::WatchStream};
 
 #[derive(Clone)]
 struct App {
@@ -34,7 +31,8 @@ struct App {
     sessions: Arc<auth::Sessions>,
     secure: bool,
     trust_proxy: bool,
-    live: watch::Receiver<String>,
+    dashboard: Dashboard,
+    live: live::Feed,
 }
 impl App {
     fn cookie(&self, key: &str, age: i32) -> String {
@@ -60,26 +58,8 @@ pub fn router(
     } else {
         Locator::default()
     };
-    let (send, live) = watch::channel(String::new());
-    let source = db.clone();
-    let cities = locator.clone();
-    tokio::spawn(async move {
-        loop {
-            if send.is_closed() {
-                break;
-            }
-            if send.receiver_count() > 1 {
-                let geo = cities.clone();
-                match source.call(move |db| store::public(db, now(), &geo)).await {
-                    Ok(items) => {
-                        send.send_replace(lm_web::grid(&items, now()).into_string());
-                    }
-                    Err(_) => tracing::warn!("snapshot not available"),
-                }
-            }
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    });
+    let dashboard = Dashboard::new(db.clone(), locator.clone());
+    let live = live::start(dashboard.clone());
     let app = App {
         db,
         files,
@@ -88,11 +68,12 @@ pub fn router(
         sessions: Arc::new(auth::Sessions::new(admin)),
         secure,
         trust_proxy,
+        dashboard,
         live,
     };
     Router::new()
         .route("/", get(home))
-        .route("/events", get(events))
+        .route("/events", get(live::events))
         .route("/node/{id}", get(detail))
         .route(
             "/app.css",
@@ -174,34 +155,12 @@ async fn brand(db: &store::Store, h: &HeaderMap) -> Result<String> {
 async fn login_page(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
     Ok(Html(lm_web::login(&brand(&s.db, &h).await?)))
 }
-async fn home(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
-    let nodes =
-        s.db.call(move |db| store::public(db, now(), &s.locator))
-            .await?;
-    Ok(Html(lm_web::dashboard(
-        &brand(&s.db, &h).await?,
-        &nodes,
-        now(),
-    )))
+async fn home(State(s): State<App>, h: HeaderMap) -> Result<Html<Bytes>> {
+    Ok(Html(s.dashboard.read().await?.page(english(&h))))
 }
-async fn public(State(s): State<App>) -> Result<Json<Vec<lm_core::PublicNode>>> {
-    Ok(Json(
-        s.db.call(move |db| store::public(db, now(), &s.locator))
-            .await?,
-    ))
-}
-async fn events(State(s): State<App>) -> Response {
-    // Do not replay a frame cached before a visibility change to a new connection.
-    let mut fresh = s.live;
-    fresh.borrow_and_update();
-    let stream = WatchStream::from_changes(fresh)
-        .map(|content| Ok::<_, Infallible>(Event::default().data(content)));
-    let mut res = Sse::new(stream)
-        .keep_alive(KeepAlive::default())
-        .into_response();
-    res.headers_mut()
-        .insert("x-accel-buffering", HeaderValue::from_static("no"));
-    res
+async fn public(State(s): State<App>) -> Result<Response> {
+    let data = s.dashboard.read().await?.json()?;
+    Ok(([(header::CONTENT_TYPE, "application/json")], data).into_response())
 }
 #[derive(Deserialize)]
 struct Range {
@@ -264,24 +223,23 @@ async fn analytics(
 }
 async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Result<Html<String>> {
     let days = q.days.unwrap_or(1);
-    let (node, p, routes, availability) =
+    let en = english(&h);
+    let (node, p, routes, availability, title) =
         s.db.call(move |db| {
             let p = store::history(db, id, days, private)?;
-            let mut n = store::nodes(db, now())?
-                .into_iter()
-                .find(|n| n.view.id == id)
-                .ok_or(Error::Missing)?;
+            let mut n = store::node(db, id, now(), private)?;
             s.locator.apply(&mut n);
             Ok((
                 n.view,
                 p,
                 crate::quality::history(db, id, days, private)?,
                 crate::analytics::availability(db, id, now())?,
+                system::settings(db)?.brand(en).to_owned(),
             ))
         })
         .await?;
     Ok(Html(lm_web::detail(
-        &brand(&s.db, &h).await?,
+        &title,
         &node,
         &p,
         &routes,

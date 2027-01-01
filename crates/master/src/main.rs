@@ -2,6 +2,7 @@
 mod alerts;
 mod analytics;
 mod auth;
+mod dashboard;
 mod geo;
 mod http;
 mod notifications;

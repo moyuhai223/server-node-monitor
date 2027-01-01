@@ -895,3 +895,24 @@ mod system_tests {
         assert!(!system::assets(&db, now()).unwrap()[0].maintenance);
     }
 }
+
+#[test]
+fn detail_reads_only_the_selected_node_and_enforces_visibility() {
+    let (db, mut cfg) = fixture();
+    let id = store::create(&db, &cfg, b"another", now()).unwrap();
+    db.execute("UPDATE nodes SET report='malformed' WHERE id=?", [id])
+        .unwrap();
+    let n = store::node(&db, 1, now(), false).unwrap();
+    assert_eq!(n.view.name, "Osaka");
+    assert!(matches!(
+        store::node(&db, 999, now(), true),
+        Err(Error::Missing)
+    ));
+    cfg.public = false;
+    store::edit(&db, 1, &cfg).unwrap();
+    assert!(matches!(
+        store::node(&db, 1, now(), false),
+        Err(Error::Missing)
+    ));
+    assert_eq!(store::node(&db, 1, now(), true).unwrap().view.name, "Osaka");
+}

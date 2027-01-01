@@ -12,6 +12,7 @@ pub struct Store(Arc<Mutex<Connection>>);
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let db = Connection::open(path)?;
+        db.set_prepared_statement_cache_capacity(64);
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         let v: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
@@ -95,21 +96,20 @@ pub fn receive(db: &mut Connection, key: &[u8], r: Report, peer: String, ms: i64
     let tx = db.transaction()?;
     let t = ms / 1000;
     let (id, conf, previous, prev_ms, last_cycle, total, since) = tx
-        .query_row(
+        .prepare_cached(
             "SELECT id,config,report,seen_ms,cycle,traffic,hot_since FROM nodes WHERE key_hash=?",
-            [key],
-            |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<String>>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i32>(4)?,
-                    row.get::<_, u64>(5)?,
-                    row.get::<_, Option<i64>>(6)?,
-                ))
-            },
-        )
+        )?
+        .query_row([key], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i32>(4)?,
+                row.get::<_, u64>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+            ))
+        })
         .optional()?
         .ok_or(Error::Unauthorized)?;
     let c: Config = serde_json::from_str(&conf)?;
@@ -143,94 +143,120 @@ pub fn receive(db: &mut Connection, key: &[u8], r: Report, peer: String, ms: i64
     } else {
         since.unwrap_or(t)
     });
-    tx.execute(
+    tx.prepare_cached(
         "UPDATE nodes SET report=?, seen=?, seen_ms=?, peer=?, down=?, up=?,
          cycle=?, traffic=?, hot_since=? WHERE id=?",
-        params![
-            serde_json::to_string(&r)?,
-            t,
-            ms,
-            peer,
-            rate(rx),
-            rate(up),
-            period,
-            traffic,
-            hot,
-            id
-        ],
-    )?;
-    tx.execute(
+    )?
+    .execute(params![
+        serde_json::to_string(&r)?,
+        t,
+        ms,
+        peer,
+        rate(rx),
+        rate(up),
+        period,
+        traffic,
+        hot,
+        id
+    ])?;
+    tx.prepare_cached(
         "INSERT INTO metrics(node,ts,span,cpu,memory,rx,tx,samples) VALUES(?,?,60,?,?,?,?,1)
          ON CONFLICT(node,span,ts) DO UPDATE SET cpu=cpu+excluded.cpu,
          memory=memory+excluded.memory, rx=rx+excluded.rx, tx=tx+excluded.tx, samples=samples+1",
-        params![id, t / 60 * 60, r.cpu_pct, r.ram_pct(), rx, up],
-    )?;
+    )?
+    .execute(params![id, t / 60 * 60, r.cpu_pct, r.ram_pct(), rx, up])?;
     tx.commit()?;
     Ok(())
 }
-pub fn nodes(db: &Connection, t: i64) -> Result<Vec<Node>> {
-    let mut stmt = db.prepare(
-        "SELECT id,config,seen,report,down,up,traffic,cycle,peer,created,hot_since FROM nodes
-         ORDER BY COALESCE((SELECT position FROM node_layout WHERE node=nodes.id),0), id",
-    )?;
+fn decode_node(row: &rusqlite::Row<'_>, t: i64) -> Result<Node> {
+    let c: Config = serde_json::from_str(&row.get::<_, String>(1)?)?;
+    let seen: i64 = row.get(2)?;
+    let online = seen > 0 && t - seen <= OFFLINE_SECS;
+    let report: Option<Report> = row
+        .get::<_, Option<String>>(3)?
+        .map(|s| serde_json::from_str(&s))
+        .transpose()?;
+    let empty = Report::default();
+    let r = report.as_ref().unwrap_or(&empty);
+    let view = PublicNode {
+        location: None,
+        id: row.get(0)?,
+        name: c.name.clone(),
+        region: c.region.clone(),
+        maintenance: c.maintenance,
+        online,
+        seen,
+        cpu: r.cpu_pct,
+        memory: r.ram_pct(),
+        disk: r.disk_pct(),
+        down: if online { row.get(4)? } else { 0 },
+        up: if online { row.get(5)? } else { 0 },
+        uptime: r.uptime,
+        probe_ms: r.probe_ms,
+    };
+    let traffic = if row.get::<_, i32>(7)? == cycle(t, c.reset_day) {
+        row.get(6)?
+    } else {
+        0
+    };
+    Ok(Node {
+        view,
+        config: c,
+        report,
+        traffic,
+        peer: row.get(8)?,
+        created: row.get(9)?,
+        hot_since: row.get(10)?,
+    })
+}
+
+// Keep both projections in the exact order decode_node consumes.
+const LIST: &str =
+    "SELECT id,config,seen,report,down,up,traffic,cycle,peer,created,hot_since FROM nodes
+         ORDER BY COALESCE((SELECT position FROM node_layout WHERE node=nodes.id),0), id";
+const SINGLE: &str = "SELECT id,config,seen,report,down,up,traffic,cycle,peer,created,hot_since FROM nodes WHERE id=?";
+
+pub fn node(db: &Connection, id: i64, t: i64, private: bool) -> Result<Node> {
+    let mut query = db.prepare_cached(SINGLE)?;
+    let mut rows = query.query([id])?;
+    let n = decode_node(rows.next()?.ok_or(Error::Missing)?, t)?;
+    if !private && !n.config.public {
+        return Err(Error::Missing);
+    }
+    Ok(n)
+}
+
+fn project<T>(
+    db: &Connection,
+    t: i64,
+    mut select: impl FnMut(Node) -> Option<T>,
+) -> Result<Vec<T>> {
+    let mut stmt = db.prepare_cached(LIST)?;
     let mut rows = stmt.query([])?;
     let mut all = Vec::new();
     while let Some(row) = rows.next()? {
-        let c: Config = serde_json::from_str(&row.get::<_, String>(1)?)?;
-        let seen: i64 = row.get(2)?;
-        let online = seen > 0 && t - seen <= OFFLINE_SECS;
-        let report: Option<Report> = row
-            .get::<_, Option<String>>(3)?
-            .map(|s| serde_json::from_str(&s))
-            .transpose()?;
-        let empty = Report::default();
-        let r = report.as_ref().unwrap_or(&empty);
-        let view = PublicNode {
-            location: None,
-            id: row.get(0)?,
-            name: c.name.clone(),
-            region: c.region.clone(),
-            maintenance: c.maintenance,
-            online,
-            seen,
-            cpu: r.cpu_pct,
-            memory: r.ram_pct(),
-            disk: r.disk_pct(),
-            down: if online { row.get(4)? } else { 0 },
-            up: if online { row.get(5)? } else { 0 },
-            uptime: r.uptime,
-            probe_ms: r.probe_ms,
-        };
-        let traffic = if row.get::<_, i32>(7)? == cycle(t, c.reset_day) {
-            row.get(6)?
-        } else {
-            0
-        };
-        all.push(Node {
-            view,
-            config: c,
-            report,
-            traffic,
-            peer: row.get(8)?,
-            created: row.get(9)?,
-            hot_since: row.get(10)?,
-        });
+        if let Some(item) = select(decode_node(row, t)?) {
+            all.push(item);
+        }
     }
     Ok(all)
 }
+pub fn nodes(db: &Connection, t: i64) -> Result<Vec<Node>> {
+    project(db, t, Some)
+}
 pub fn public(db: &Connection, t: i64, locator: &crate::geo::Locator) -> Result<Vec<PublicNode>> {
-    Ok(nodes(db, t)?
-        .into_iter()
-        .filter(|n| n.config.public)
-        .map(|mut n| {
-            locator.apply(&mut n);
-            n.view
-        })
-        .collect())
+    project(db, t, |mut node| {
+        if !node.config.public {
+            return None;
+        }
+        locator.apply(&mut node);
+        Some(node.view)
+    })
 }
 pub fn window(db: &Connection, id: i64, days: i64, private: bool) -> Result<(i64, bool)> {
     let conf: String = db
-        .query_row("SELECT config FROM nodes WHERE id=?", [id], |r| r.get(0))
+        .prepare_cached("SELECT config FROM nodes WHERE id=?")?
+        .query_row([id], |r| r.get(0))
         .optional()?
         .ok_or(Error::Missing)?;
     let config = serde_json::from_str::<Config>(&conf)?;
@@ -247,9 +273,9 @@ pub fn window(db: &Connection, id: i64, days: i64, private: bool) -> Result<(i64
 }
 pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec<Point>> {
     let (span, _) = window(db, id, days, private)?;
-    let mut stmt = db.prepare(
+    let mut stmt = db.prepare_cached(
         "SELECT (ts/?1)*?1 AS bucket, sum(cpu)/sum(samples), sum(memory)/sum(samples),
-         sum(rx), sum(tx) FROM metrics WHERE node=?2 AND ts>=?3 GROUP BY bucket ORDER BY bucket",
+         sum(rx), sum(tx) FROM metrics WHERE node=?2 AND span IN (60,3600,86400) AND ts>=?3 GROUP BY bucket ORDER BY bucket",
     )?;
     let it = stmt.query_map(params![span, id, now() - days * 86400], |r| {
         Ok(Point {

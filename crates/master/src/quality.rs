@@ -142,10 +142,12 @@ pub fn compact(db: &Transaction<'_>, src: i64, dest: i64, before: i64) -> Result
 pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec<RouteHistory>> {
     let (span, maintenance) = store::window(db, id, days, private)?;
     let t = now();
-    let seen: i64 = db.query_row("SELECT seen FROM nodes WHERE id=?", [id], |r| r.get(0))?;
+    let seen: i64 = db
+        .prepare_cached("SELECT seen FROM nodes WHERE id=?")?
+        .query_row([id], |r| r.get(0))?;
     let mut query = db.prepare_cached(
         "SELECT (ts/?1)*?1 AS bucket,sum(sent),sum(failed),sum(unavailable),
-        sum(latency),sum(jitter),sum(pairs) FROM route_samples WHERE node=?2 AND label=?3 AND ts>=?4
+        sum(latency),sum(jitter),sum(pairs) FROM route_samples WHERE node=?2 AND label=?3 AND span IN (60,3600,86400) AND ts>=?4
         GROUP BY bucket ORDER BY bucket",
     )?;
     let mean = |sum: f64, count: u64| match count {
