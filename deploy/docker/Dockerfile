@@ -10,8 +10,8 @@ COPY web/admin/package.json web/admin/package-lock.json web/admin/
 COPY web/sdk/package.json web/sdk/package-lock.json web/sdk/
 COPY web/emerald-snm/package.json web/emerald-snm/pnpm-lock.yaml web/emerald-snm/
 RUN corepack enable && corepack prepare pnpm@10.5.2 --activate
-RUN cd web/admin && npm ci --no-audit --no-fund \
- && cd ../sdk && npm ci --no-audit --no-fund \
+RUN cd web/admin && npm ci --ignore-scripts --no-audit --no-fund \
+ && cd ../sdk && npm ci --ignore-scripts --no-audit --no-fund \
  && cd ../emerald-snm && pnpm install --frozen-lockfile --ignore-scripts
 COPY web/ web/
 COPY scripts/build-web.sh scripts/
@@ -36,7 +36,6 @@ WORKDIR /app
 COPY --from=build /app .
 ENV SNM_LISTEN=http://0.0.0.0:5080 \
     SNM_DATA_DIR=/data \
-    SNM_KNOWN_NETWORKS=172.16.0.0/12 \
     ASPNETCORE_ENVIRONMENT=Production \
     DOTNET_gcServer=0
 RUN mkdir -p /data && chown $APP_UID:$APP_UID /data

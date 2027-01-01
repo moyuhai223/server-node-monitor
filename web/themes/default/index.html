@@ -1,38 +1,51 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex">
-  <meta name="color-scheme" content="light dark">
-  <title>节点状态</title>
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <div id="banner" class="banner" hidden></div>
-  <header class="header">
-    <div class="header-main">
-      <h1 id="site-title">节点状态</h1>
-      <p id="site-subtitle" class="subtitle" hidden></p>
-    </div>
-    <div class="header-side">
-      <span id="summary" class="summary">在线 – / –</span>
-      <span id="clock" class="clock">--:--:--</span>
-      <button id="theme-toggle" class="theme-toggle" type="button" title="切换深浅色" aria-label="切换深浅色">◐</button>
-    </div>
-  </header>
-  <main id="grid" class="grid" aria-live="polite">
-    <div class="empty" id="empty">正在连接…</div>
-  </main>
-  <footer class="footer">
-    <span id="conn-status">连接中…</span>
-    <span class="dot">·</span>
-    <span>Powered by Server Node Monitor</span>
-  </footer>
-  <!-- shared SDK bundles are served by the master under /vendor (absolute), theme files are relative -->
-  <script src="/vendor/signalr.min.js"></script>
-  <script src="/vendor/signalr-protocol-msgpack.min.js"></script>
-  <script type="module" src="theme.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; base-uri 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <title>节点状态</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="cards-view">
+    <div id="banner" role="status" hidden></div>
+    <header>
+      <div class="wrap top">
+        <div class="brand">
+          <div id="logo"></div>
+          <h1 id="site-title">节点状态</h1>
+          <span id="site-subtitle"></span>
+        </div>
+        <div class="top-right">
+          <span class="fresh"
+            ><i class="dot"></i><span id="conn-status">正在连接</span><time id="clock"></time
+          ></span>
+          <nav class="views" aria-label="切换视图"></nav>
+          <button id="theme-toggle" class="full" data-action="color" aria-label="切换深浅色"></button>
+          <button
+            class="full"
+            id="fullscreen"
+            data-action="full"
+            aria-label="切换全屏"
+            title="切换全屏"
+          ></button>
+        </div>
+      </div>
+    </header>
+    <main id="app" class="wrap"><div class="nothing" role="status">正在连接…</div></main>
+    <footer class="wrap">
+      <span>Powered by <b>Server Node Monitor</b></span
+      ><span id="updated"></span>
+    </footer>
+    <script src="/vendor/signalr.min.js"></script>
+    <script src="/vendor/signalr-protocol-msgpack.min.js"></script>
+    <script type="module" src="theme.js"></script>
+  </body>
 </html>

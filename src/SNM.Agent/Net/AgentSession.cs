@@ -173,14 +173,13 @@ internal sealed class AgentSession(CliOptions opts, SampleBuilder sampler)
                 {
                     ws.KeepAliveInterval = TimeSpan.FromSeconds(15);
                     if (forceDirect) ws.Proxy = null;
-                    if (opts.Insecure) ws.RemoteCertificateValidationCallback = (_, _, _, _) => true;
                 };
                 o.HttpMessageHandlerFactory = h =>
                 {
                     if (h is HttpClientHandler hch)
                     {
                         if (forceDirect) hch.UseProxy = false;
-                        if (opts.Insecure) hch.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+                        hch.AllowAutoRedirect = false; // do not forward the agent key across redirects
                     }
                     return h;
                 };

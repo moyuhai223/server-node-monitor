@@ -17,11 +17,14 @@ public class AuthApiTests(MasterFactory factory) : IClassFixture<MasterFactory>
         var data = body.GetProperty("data");
         Assert.Equal("Bearer", data.GetProperty("tokenType").GetString());
         Assert.True(data.GetProperty("expiresIn").GetInt32() > 0);
-        var refresh = data.GetProperty("refreshToken").GetString()!;
+        Assert.False(data.TryGetProperty("refreshToken", out _));
+        var refresh = MasterFactory.RefreshFromCookie(resp);
 
         // refresh rotates the token; the old one is rejected afterwards
         var r2 = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh });
         Assert.Equal(HttpStatusCode.OK, r2.StatusCode);
+        Assert.False((await MasterFactory.DataAsync(r2)).TryGetProperty("refreshToken", out _));
+        Assert.NotEqual(refresh, MasterFactory.RefreshFromCookie(r2));
         var r3 = await client.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = refresh });
         Assert.Equal(HttpStatusCode.Unauthorized, r3.StatusCode);
         Assert.Equal(10011, (await r3.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetInt32());
@@ -30,7 +33,7 @@ public class AuthApiTests(MasterFactory factory) : IClassFixture<MasterFactory>
         var detail = await MasterFactory.DataAsync(await auth.GetAsync("/api/user/detail"));
         Assert.Equal("admin", detail.GetProperty("username").GetString());
         Assert.Equal("SUPER_ADMIN", detail.GetProperty("currentRole").GetProperty("code").GetString());
-        Assert.True(detail.GetProperty("profile").GetProperty("avatar").GetString()!.Length > 0);
+        Assert.Equal("/admin/avatar.svg", detail.GetProperty("profile").GetProperty("avatar").GetString());
 
         var tree = await MasterFactory.DataAsync(await auth.GetAsync("/api/role/permissions/tree"));
         Assert.Contains(tree.EnumerateArray(), m => m.GetProperty("code").GetString() == "Home" && m.GetProperty("path").GetString() == "/");

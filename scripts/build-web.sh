@@ -18,7 +18,7 @@ if command -v cygpath >/dev/null 2>&1; then OUT_NODE="$(cygpath -w "$OUT_ABS")";
 
 install_deps() {
   local dir="$1"
-  if [ -f "$dir/package-lock.json" ]; then (cd "$dir" && npm ci --no-audit --no-fund); else (cd "$dir" && npm install --no-audit --no-fund); fi
+  (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
 }
 # Emerald is built from its preserved Vue UI, not a hand-written replacement.
 PNPM=pnpm

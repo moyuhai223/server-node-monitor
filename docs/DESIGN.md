@@ -164,7 +164,7 @@ NodeRuntime
 3. 日志:控制台(systemd/journald 或 Docker 收集),`Logging` 节控制级别;`SNM_LOG_LEVEL` 映射 `Logging:LogLevel:Default`。
 4. DI 注册:Options、`SnmDbContext`(工厂 + 作用域)、`DbWriteLock`、`SettingsService`、`NodeRegistry`、认证(`AgentKey` 方案 + `JwtBearer`)、授权策略(`AdminOnly`)、`RateLimiter`、`SignalR().AddMessagePackProtocol()`、`ForwardedHeaders`、各 Service/Notifier/Background。
 5. `app` 管道顺序:`ForwardedHeaders` → `ApiExceptionMiddleware` → `RateLimiter` → 静态文件(`/`、`/admin`)→ 认证 → 授权 → 端点(REST、Hub、`/install/{token}`、`/healthz`)→ `MapFallbackToFile("/admin/{*path}", "admin/index.html")`。
-6. **迁移与种子(阻塞)**:新库 PRAGMA → `Migrate()` → `quick_check` → `Settings` 缺省键补齐(含 `auth.jwtSecret` 生成、`site.timeZone` 推导)→ `AdminUsers` 为空则按 `Snm:Admin` 创建(密码为空 → 生成 16 位随机密码并以 **Warning** 打印一次)。
+6. **迁移与种子(阻塞)**:新库 PRAGMA → `Migrate()` → `quick_check` → `Settings` 缺省键补齐(含 `auth.jwtSecret` 生成、`site.timeZone` 推导)→ `AdminUsers` 为空则按 `Snm:Admin` 创建(密码缺失或不合格则拒绝启动，不记录密码)。
 7. `NodeRegistry.LoadAsync()`(节点、流量基线、告警状态)。
 8. `GeoIpService.TryLoadFromDiskAsync()`(存在则加载,不下载)。
 9. 启动 Kestrel;后台服务由 Host 并行启动(它们内部先 `await registry.Ready`)。
@@ -208,7 +208,7 @@ NodeRuntime
 | `Snm:ForwardLimit` | `SNM_FORWARD_LIMIT` | `Snm__ForwardLimit` | 1 | 多层代理时的跳数 |
 | `Snm:TimeZone` | `SNM_TIMEZONE` | `Snm__TimeZone` | 空(=服务器本地) | 首次启动写入 `site.timeZone` |
 | `Snm:Admin:User` | `SNM_ADMIN_USER` | `Snm__Admin__User` | `admin` | 仅首次建库生效 |
-| `Snm:Admin:Password` | `SNM_ADMIN_PASSWORD` | `Snm__Admin__Password` | 空 → 随机生成并打印 | 仅首次建库生效 |
+| `Snm:Admin:Password` | `SNM_ADMIN_PASSWORD` | `Snm__Admin__Password` | 必填，12–64 字符 | 仅首次建库生效 |
 | `Snm:Jwt:Secret` | `SNM_JWT_SECRET` | `Snm__Jwt__Secret` | 空 → 生成并存库 | ≥ 32 字符;设置后优先于库中值 |
 | `Snm:GeoIp:Enabled` | `SNM_GEOIP_ENABLED` | `Snm__GeoIp__Enabled` | `true` | |
 | `Snm:GeoIp:BaseUrl` | `SNM_GEOIP_BASE_URL` | `Snm__GeoIp__BaseUrl` | GitHub Releases 地址 | 内网可换镜像 |
@@ -274,7 +274,7 @@ Master 必记事件(Information):节点连接/注册/断开(含 connectionId、r
 |---|---|
 | `AgentHubIntegrationTests` | 用 `SnmMessagePackHubProtocol` 的 `HubConnection` 连 `/hubs/agent`:错误 Key → 401;正确 Key → `register` 返回配置;3 次 `hb` → `GET /api/nodes/{id}` 的 `live` 与 `ips`(含服务端捕获 IP)正确;`Seq` 重复被丢弃;第二连接抢占后第一连接关闭 |
 | `PublicHubIntegrationTests` | 官方 MessagePack 客户端连 `/hubs/public`:收到 `snapshot`;心跳后 ≤ 3 s 收到 `batch`;序列化字节不含节点 IP/主机名/备注;`PublicVisible=false` 节点不出现 |
-| `AdminHubIntegrationTests` | JWT 通过 `access_token` 连接;`GetHistory` 返回 ≤ 60 点;告警触发时收到 `alert` |
+| `AdminHubIntegrationTests` | 一次性票据通过 `access_token` 连接;`GetHistory` 返回 ≤ 60 点;告警触发时收到 `alert` |
 | `AuthApiTests` | 登录/刷新/轮换/重放/登出/改密/锁定 |
 | `NodesApiTests` | CRUD、校验错误格式、唯一名 409、轮换密钥使旧连接 401、安装脚本令牌流程(`/install/{token}` 内容含 Key 与 Server URL、过期 404) |
 | `MetricsPipelineTests` | 注入心跳 → 手动触发 flush/rollup 服务方法 → `GET /api/nodes/{id}/metrics?range=24h|7d|30d` 返回点 |

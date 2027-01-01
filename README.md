@@ -1,5 +1,7 @@
 # Server Node Monitor
 
+> **本地整合加固版**：请先阅读[部署与升级说明](docs/HARDENING.md)，从本包构建。下方上游 Release 命令不包含尚未发布的本地改动。
+
 企业级服务器节点监控平台:**.NET 10 Native AOT 探针** + **ASP.NET Core Master(SignalR + MessagePack + EF Core SQLite WAL)** + **vue-naive-admin 管理后台** + **纯静态实时大屏**。需求见 [docs/PRD.md](docs/PRD.md),设计契约见 `docs/{DESIGN,PROTOCOL,API,DATA,DEPLOY,FRONTEND}.md`,实现差异见 [docs/IMPLEMENTATION_NOTES.md](docs/IMPLEMENTATION_NOTES.md)。发行包见 [Releases](https://github.com/moyuhai223/server-node-monitor/releases)(探针 linux-x64 / linux-arm64 / win-x64 / win-arm64,Master linux-x64 / linux-arm64,容器镜像 `ghcr.io/moyuhai223/snm-master`)。
 
 ## 一键安装
@@ -11,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main
 ```
 
 - 下载最新 Release 并校验 sha256,创建 `snm-master` 系统用户,程序装到 `/opt/snm-master`,数据 `/var/lib/snm-master`,配置 `/etc/snm-master/master.env`(0600),注册 systemd 服务并等待 `/healthz`。
-- 默认只监听 `127.0.0.1:5080`;首次安装若未给 `--admin-password` 会生成随机密码并**只打印一次**。
+- 默认只监听 `127.0.0.1:5080`;首次安装可交互输入或生成密码，只写入 root 专用环境文件，不在终端打印。
 - 反向代理:加 `--nginx m.example.com` 自动写入 Nginx 站点(HTTP,`/hubs/` 已开 WebSocket),随后 `certbot --nginx -d m.example.com` 上 TLS;用 1Panel 的话在面板里把域名反代到 `127.0.0.1:5080` 并开启 WebSocket。
 - 升级:重跑同一条命令(会先停服务并备份数据库到 `backups/`);状态:`... | bash -s -- status`;卸载:`... | bash -s -- uninstall`(加 `--purge` 连数据一起删)。
 - 数据库恢复：在 **系统设置 → 数据库备份** 检查版本、下载离线恢复脚本；先做只读预检，再停服恢复。操作步骤和自动回滚条件见 [部署指南](docs/DEPLOY.md#v130离线恢复演练)。
@@ -56,8 +58,10 @@ scripts/            env.sh / dev.sh / build-web.sh / e2e.sh / ilc-check.sh
 
 ```bash
 source scripts/env.sh                 # ~/.dotnet 下的 .NET 10 SDK
-bash scripts/build-web.sh             # npm install + 构建后台/大屏到 src/SNM.Master/wwwroot
-bash scripts/dev.sh                   # 启动 Master(http://127.0.0.1:5080, admin/admin123456)并创建本机探针
+bash scripts/build-web.sh             # 按锁文件安装并构建后台与大屏
+read -rs -p "开发管理员密码 (12–64 字符): " SNM_ADMIN_PASSWORD; echo
+SNM_ADMIN_PASSWORD="$SNM_ADMIN_PASSWORD" bash scripts/dev.sh  # 仅本机开发
+unset SNM_ADMIN_PASSWORD
 ```
 
 - 后台:`http://127.0.0.1:5080/admin/` · 大屏:`http://127.0.0.1:5080/` · 前端热更新:`cd web/admin && npm run dev`(`http://localhost:3200/admin/`)
@@ -66,7 +70,7 @@ bash scripts/dev.sh                   # 启动 Master(http://127.0.0.1:5080, adm
 
 ## 大屏主题
 
-访客大屏与 Master 解耦:主题只做渲染,数据由 `/vendor/snm-client.js`(SDK)提供。后台 **系统设置 → 大屏主题** 可切换内置主题、上传 zip 主题包、填写主题参数;主题开发:`scripts/new-theme.sh <id> <名称> [目录]` 生成脚手架,`scripts/pack-theme.sh <目录>` 打包;详见 [docs/THEMES.md](docs/THEMES.md)。
+访客大屏与 Master 解耦:主题只做渲染,数据由 `/vendor/snm-client.js`(SDK)提供。后台 **系统设置 → 大屏主题** 可切换内置主题、填写主题参数；上传 zip 主题包前请[配置独立管理域名](docs/HARDENING.md);主题开发:`scripts/new-theme.sh <id> <名称> [目录]` 生成脚手架,`scripts/pack-theme.sh <目录>` 打包;详见 [docs/THEMES.md](docs/THEMES.md)。
 
 ## 延时探测
 

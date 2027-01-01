@@ -35,7 +35,8 @@ public sealed class P0SecurityConsistencyTests(MasterFactory factory) : IClassFi
         resp.EnsureSuccessStatusCode();
         var data = await MasterFactory.DataAsync(resp);
         var access = data.GetProperty("accessToken").GetString()!;
-        var refresh = data.GetProperty("refreshToken").GetString()!;
+        Assert.False(data.TryGetProperty("refreshToken", out _));
+        var refresh = MasterFactory.RefreshFromCookie(resp);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", access);
         return (client, access, refresh);
     }
@@ -86,7 +87,17 @@ public sealed class P0SecurityConsistencyTests(MasterFactory factory) : IClassFi
         pubResp.EnsureSuccessStatusCode();
         Assert.Equal("nosniff", pubResp.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("no-referrer", pubResp.Headers.GetValues("Referrer-Policy").Single());
-        Assert.False(pubResp.Headers.Contains("X-Frame-Options"));
+        Assert.Equal("default", pubResp.Headers.GetValues("X-SNM-Theme").Single());
+        Assert.Equal("SAMEORIGIN", pubResp.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Contains("frame-ancestors 'self'", pubResp.Headers.GetValues("Content-Security-Policy").Single());
+
+        using var adminResp = await client.GetAsync("/admin/");
+        Assert.Equal("DENY", adminResp.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Contains("frame-ancestors 'none'", adminResp.Headers.GetValues("Content-Security-Policy").Single());
+
+        using var otherTheme = await client.GetAsync("/themes/minimal/");
+        otherTheme.EnsureSuccessStatusCode();
+        Assert.False(otherTheme.Headers.Contains("X-Frame-Options"));
     }
 
     // ------------------------------------------------------------------ P0-2: Webhook SSRF, Headers, Secret Wipe, Bounded Response

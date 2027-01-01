@@ -15,14 +15,17 @@ public static class ThemesEndpoints
             return Results.Ok(ApiResponse.Ok(new
             {
                 active,
+                allowUploads = themes.AllowUploads,
+                isolated = themes.ThemeOrigin.Length != 0,
                 sdk = ThemeService.SupportedSdk,
                 userDir = themes.UserDir,
-                items = themes.All.Select(t => t.ToDto(t.Id == active)).ToArray(),
+                items = themes.All.Select(t => t.ToDto(t.Id == active, themes.ThemeOrigin)).ToArray(),
             }));
         });
 
         g.MapPost("/", async (HttpRequest request, HttpContext ctx, ThemeService themes, ILoggerFactory lf, CancellationToken ct) =>
         {
+            if (!themes.AllowUploads) throw ApiException.Forbidden("主题上传未启用，请先配置独立管理域名");
             var maxBytes = Math.Max(1024L, themes.MaxUploadBytes);
             if (request.ContentLength is { } cl && cl > maxBytes + 64 * 1024)
                 throw ApiException.BadRequest($"主题包不能超过 {Math.Max(1, maxBytes / 1024 / 1024)} MB");
@@ -67,7 +70,7 @@ public static class ThemesEndpoints
                         tmp.Position = 0;
                         var theme = await themes.InstallAsync(tmp, ct);
                         NodesEndpoints.Audit(lf, ctx, $"install theme {theme.Id} v{theme.Version}", warn: true);
-                        return Results.Created($"/themes/{theme.Id}/", ApiResponse.Ok(theme.ToDto(themes.ActiveId == theme.Id)));
+                        return Results.Created($"{themes.ThemeOrigin}/themes/{theme.Id}/", ApiResponse.Ok(theme.ToDto(themes.ActiveId == theme.Id, themes.ThemeOrigin)));
                     }
                 }
                 finally
@@ -87,7 +90,7 @@ public static class ThemesEndpoints
         {
             var t = await themes.RestoreRevisionAsync(id, revision, ct);
             NodesEndpoints.Audit(lf, ctx, $"restore theme {id} {revision}", warn: true);
-            return Results.Ok(ApiResponse.Ok(t.ToDto(themes.ActiveId == id)));
+            return Results.Ok(ApiResponse.Ok(t.ToDto(themes.ActiveId == id, themes.ThemeOrigin)));
         });
 
         g.MapDelete("/{id}", async (string id, HttpContext ctx, ThemeService themes, ILoggerFactory lf, CancellationToken ct) =>

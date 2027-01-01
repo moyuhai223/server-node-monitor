@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
 import { RULE_NAMES } from '@/constants/snm'
 import { createAdminHub } from '@/realtime/adminHub'
 import { useAuthStore } from '@/store'
@@ -26,11 +27,14 @@ async function fetchHubTicket() {
       {},
       { timeout: 8000, headers: { Authorization: `Bearer ${token}` } },
     )
-    return data?.data?.ticket || token
+    const ticket = data?.data?.ticket
+    if (typeof ticket === 'string' && ticket.startsWith('snmt_'))
+      return ticket
   }
   catch {
-    return token
+    // Never surface the Axios request (it contains an Authorization header).
   }
+  throw new Error('Admin hub ticket unavailable')
 }
 
 function num(v) {
@@ -122,7 +126,8 @@ export const useLiveStore = defineStore('live', {
           this._scheduleRetry()
         },
       })
-      this._connection = conn
+      // Preserve identity for the stale-connection guard and startup retries.
+      this._connection = markRaw(conn)
       conn.start()
         .then(() => {
           if (this._connection === conn) {
@@ -130,8 +135,8 @@ export const useLiveStore = defineStore('live', {
             this.state = 'connected'
           }
         })
-        .catch((e) => {
-          console.warn('admin hub start failed', e)
+        .catch(() => {
+          console.warn('Admin hub connection failed; retry scheduled')
           if (this._connection === conn) {
             this.state = 'disconnected'
             this._connection = null
@@ -202,8 +207,8 @@ export const useLiveStore = defineStore('live', {
           }
         }
       }
-      catch (e) {
-        console.warn('GetHistory failed', e)
+      catch {
+        console.warn('GetHistory failed')
       }
     },
     onAlert(a) {

@@ -25,10 +25,10 @@ public class CliParseTests
     [Fact]
     public void IntervalIsClamped()
     {
-        var ok = CliOptions.TryParse(["--server", "http://h", "--key", Key, "--interval", "100"], _ => null, out var o, out var err);
+        var ok = CliOptions.TryParse(["--server", "https://h", "--key", Key, "--interval", "100"], _ => null, out var o, out var err);
         Assert.True(ok, err);
         Assert.Equal(1000, o.IntervalMs);
-        ok = CliOptions.TryParse(["--server", "http://h", "--key", Key, "--interval", "999999"], _ => null, out o, out err);
+        ok = CliOptions.TryParse(["--server", "https://h", "--key", Key, "--interval", "999999"], _ => null, out o, out err);
         Assert.True(ok, err);
         Assert.Equal(60000, o.IntervalMs);
     }
@@ -39,7 +39,7 @@ public class CliParseTests
     [InlineData("snmk_CMOCTtU2dbN-toFM4giVnmuTVlwDPKiL_uT2xrc!Q8Y")]
     public void RejectsBadKeys(string key)
     {
-        var ok = CliOptions.TryParse(["--server", "http://h", "--key", key], _ => null, out _, out var err);
+        var ok = CliOptions.TryParse(["--server", "https://h", "--key", key], _ => null, out _, out var err);
         Assert.False(ok);
         Assert.Contains("key", err);
     }
@@ -57,10 +57,30 @@ public class CliParseTests
     {
         Assert.False(CliOptions.TryParse(["--bogus", "1"], _ => null, out _, out var err));
         Assert.Contains("unknown option", err);
-        Assert.False(CliOptions.TryParse(["--server", "http://h", "--key", Key, "--proxy", "ftp://x"], _ => null, out _, out err));
+        Assert.False(CliOptions.TryParse(["--server", "https://h", "--key", Key, "--proxy", "ftp://x"], _ => null, out _, out err));
         Assert.Contains("proxy", err);
-        Assert.True(CliOptions.TryParse(["--server", "http://h", "--key", Key, "--proxy", "none"], _ => null, out var o, out err), err);
+        Assert.True(CliOptions.TryParse(["--server", "https://h", "--key", Key, "--proxy", "none"], _ => null, out var o, out err), err);
         Assert.Equal("none", o.Proxy);
+    }
+
+    [Fact]
+    public void RejectsCertificateBypassAndInsecureRemoteEndpoints()
+    {
+        foreach (var origin in new[] { "http://master.invalid", "https://user@master.invalid", "https://master.invalid/#section" })
+            Assert.False(CliOptions.TryParse(["--server", origin, "--key", Key], _ => null, out _, out _));
+        Assert.False(CliOptions.TryParse(["--server", "https://master.invalid", "--key", Key, "--insecure"], _ => null, out _, out _));
+        Assert.False(CliOptions.TryParse(["--server", "https://master.invalid", "--key", Key], k => k == "SNM_INSECURE" ? "True" : null, out _, out _));
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:5080")]
+    [InlineData("http://localhost")]
+    [InlineData("http://[::1]")]
+    public void PlainHttpIsDirectLoopbackOnly(string origin)
+    {
+        Assert.True(CliOptions.TryParse(["--server", origin, "--key", Key], _ => null, out var o, out var error), error);
+        Assert.Equal("none", o.Proxy);
+        Assert.False(CliOptions.TryParse(["--server", origin, "--key", Key, "--proxy", "http://proxy.invalid"], _ => null, out _, out _));
     }
 
     [Fact]

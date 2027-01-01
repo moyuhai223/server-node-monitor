@@ -15,6 +15,10 @@ public sealed class SnmOptions
     /// <summary>Seed for the site.publicBaseUrl setting (only applied when the setting is empty).</summary>
     public string PublicBaseUrl { get; set; } = "";
 
+    // Server-controlled origins; never derived from the mutable dashboard settings.
+    public string AdminOrigin { get; set; } = "";
+    public bool TrustSameOriginThemes { get; set; }
+
     public static readonly string[] DefaultKnownProxies = ["127.0.0.1", "::1"];
 
     /// <summary>Reverse proxies whose X-Forwarded-* headers are trusted. Default empty on the POCO so ConfigurationBinder replaces rather than appends.</summary>
@@ -39,7 +43,7 @@ public sealed class SnmOptions
         /// <summary>Initial admin user name (first start only).</summary>
         public string User { get; set; } = "admin";
 
-        /// <summary>Initial admin password (first start only). Empty = generate a random one and log it once.</summary>
+        /// <summary>Initial admin password (first start only). Required for an empty database; never logged.</summary>
         public string Password { get; set; } = "";
     }
 

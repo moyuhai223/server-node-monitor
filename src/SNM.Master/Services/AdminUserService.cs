@@ -20,12 +20,11 @@ public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, 
         var opts = options.Value.Admin;
         var username = string.IsNullOrWhiteSpace(opts.User) ? "admin" : opts.User.Trim();
         var password = opts.Password;
-        var generated = false;
-        if (string.IsNullOrWhiteSpace(password))
-        {
-            password = PasswordHasher.GeneratePassword();
-            generated = true;
-        }
+        // A new database must not silently adopt a documented example or emit credentials to logs.
+        if (string.IsNullOrWhiteSpace(password) || password.Length is < 12 or > 64 ||
+            password != password.Trim() || password.Any(char.IsControl) ||
+            password.Equals("ChangeMe-Now-2026!", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("First start requires a unique SNM_ADMIN_PASSWORD (12–64 characters, no surrounding spaces or control characters). Remove it after initialization.");
         db.AdminUsers.Add(new AdminUser
         {
             Username = username,
@@ -35,10 +34,7 @@ public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, 
             PasswordChangedAt = DateTime.UtcNow,
         });
         await db.SaveChangesAsync(ct);
-        if (generated)
-            logger.LogWarning("Created admin user '{User}' with a generated password: {Password}  (change it after the first login)", username, password);
-        else
-            logger.LogInformation("Created admin user '{User}' from configuration", username);
+        logger.LogInformation("Initial administrator created. Remove the bootstrap password from configuration.");
     }
 
     /// <summary>Token version of the user (cached; -1 when the user does not exist).</summary>
@@ -169,7 +165,7 @@ public sealed class AdminUserService(IDbContextFactory<SnmDbContext> dbFactory, 
             {
                 id = u.Id,
                 nickName = string.IsNullOrEmpty(u.NickName) ? u.Username : u.NickName,
-                avatar = string.IsNullOrEmpty(u.Avatar) ? $"https://api.dicebear.com/9.x/identicon/svg?seed={Uri.EscapeDataString(u.Username)}" : u.Avatar,
+                avatar = string.IsNullOrEmpty(u.Avatar) ? "/admin/avatar.svg" : u.Avatar,
                 gender = 0,
                 address = (string?)null,
                 email = u.Email,

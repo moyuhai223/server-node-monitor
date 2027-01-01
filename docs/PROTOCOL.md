@@ -459,7 +459,7 @@ sequenceDiagram
 ### 6.1 连接与鉴权
 
 - `[Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme, Roles = "admin")]`。
-- 浏览器无法为 WebSocket 设头,故 `accessTokenFactory: () => authStore.accessToken` → SignalR 追加 `?access_token=`;Master `JwtBearerEvents.OnMessageReceived`:当 `Request.Path.StartsWithSegments("/hubs")` 且存在 `access_token` 查询参数时 `context.Token = 该值`。
+- 管理端先用 Bearer 请求头调用 `POST /api/auth/hub-ticket`，浏览器仅将返回的一次性票据用于 `/hubs/admin` 的 `access_token` 查询参数。禁止把 JWT 放入 URL。
 - token 过期时服务端在 `OnConnectedAsync` 之后不会主动断开;前端在刷新 access token 后**重建连接**(见 FRONTEND.md)。
 
 ### 6.2 方法一览
@@ -552,7 +552,7 @@ Program.Main
 | `--net-if <a,b>` | `SNM_NET_IF` | 自动过滤 | 显式指定计入流量的网卡名(Windows 用 Alias,如 `Ethernet`);指定后不再应用排除规则 |
 | `--disk-include </,/data>` | `SNM_DISK_INCLUDE` | 自动过滤 | 显式挂载点列表 |
 | `--transport <auto\|websockets\|longpolling>` | `SNM_TRANSPORT` | `auto` | `websockets` 跳过 negotiate |
-| `--insecure` | `SNM_INSECURE=1` | 关 | 接受无效 TLS 证书(自签测试) |
+| 已移除 `--insecure` | `SNM_INSECURE=1` | 拒绝 | 请安装受信任证书；远程必须使用 HTTPS |
 | `--log-level <trace\|debug\|info\|warn\|error>` | `SNM_LOG_LEVEL` | `info` | |
 | `--version` | — | — | 打印 `snm-agent 1.0.0+sha (protocol 1)` |
 | `--help` | — | — | 用法 |
@@ -658,14 +658,13 @@ var builder = new HubConnectionBuilder()
         {
             ws.KeepAliveInterval = TimeSpan.FromSeconds(15);
             if (proxyIsNone) ws.Proxy = null;                        // 禁用系统代理
-            if (insecure) ws.RemoteCertificateValidationCallback = (_, _, _, _) => true;
         };
         o.HttpMessageHandlerFactory = h =>
         {
             if (h is HttpClientHandler hch)
             {
                 if (proxyIsNone) hch.UseProxy = false;
-                if (insecure) hch.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+                hch.AllowAutoRedirect = false;
             }
             return h;
         };

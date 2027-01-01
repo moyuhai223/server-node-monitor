@@ -72,6 +72,7 @@ public sealed partial class ThemeService
 
     public async Task<ThemeInfo> RestoreRevisionAsync(string id, string revision, CancellationToken ct)
     {
+        if (!AllowUploads) throw ApiException.Forbidden("恢复历史主题需要先启用自定义主题");
         if (!IsRevision(revision)) throw ApiException.NotFound();
         await _mutations.WaitAsync(ct);
         try

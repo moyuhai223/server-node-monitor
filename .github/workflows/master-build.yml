@@ -27,12 +27,21 @@ jobs:
           run_install: false
       - name: Verify Linux agent ICMP install policy and local socket permission
         run: SNM_TEST_SYSTEMD=1 bash scripts/test-agent-icmp-install.sh
+      - name: Audit npm lockfiles (fail on high, critical or registry errors)
+        run: |
+          for dir in web/admin web/sdk; do
+            (cd "$dir" && npm audit --include=dev --package-lock-only --ignore-scripts --audit-level=high --registry=https://registry.npmjs.org)
+          done
+      - name: Audit Emerald lockfile
+        run: python3 scripts/check-pnpm-audit.py
+      - name: Audit all NuGet dependencies (fail on high, critical or feed errors)
+        run: dotnet restore ServerNodeMonitor.slnx -p:NuGetAudit=true -p:NuGetAuditMode=all -p:WarningsAsErrors=NU1900%3BNU1903%3BNU1904%3BNU1905
       - name: Build web assets
         run: bash scripts/build-web.sh
       - name: Check admin syntax & lint
-        run: cd web/admin && npx eslint src/store/modules/live.js src/realtime/adminHub.js src/utils/http/refresh.js src/utils/http/interceptors.js
-      - name: Test public probe SDK and theme statistics
-        run: node --test scripts/probes.test.mjs scripts/emerald-theme.test.mjs
+        run: cd web/admin && npx eslint src/store/modules/live.js src/realtime/adminHub.js src/utils/http/refresh.js src/utils/http/interceptors.js src/views/settings/ThemesTab.vue src/views/login/index.vue
+      - name: Test SDK reconnect, probes and theme statistics
+        run: node --test scripts/connection.test.mjs scripts/probes.test.mjs scripts/emerald-theme.test.mjs
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
@@ -58,9 +67,9 @@ jobs:
             artifacts/server-node-monitor-*-source.zip*
           if-no-files-found: error
       - name: Build solution
-        run: dotnet build ServerNodeMonitor.slnx -c Release
+        run: dotnet build ServerNodeMonitor.slnx -c Release --no-restore
       - name: Test
-        run: dotnet test ServerNodeMonitor.slnx -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+        run: dotnet test ServerNodeMonitor.slnx -c Release --no-build --logger trx --results-directory TestResults
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -68,8 +77,6 @@ jobs:
           path: TestResults
       - name: Agent ILC gate (analyzers already enforce zero warnings; this compiles for real)
         run: bash scripts/ilc-check.sh linux-x64
-      - name: Vulnerable packages (informational)
-        run: dotnet list ServerNodeMonitor.slnx package --vulnerable --include-transitive || true
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')

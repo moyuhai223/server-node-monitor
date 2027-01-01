@@ -39,3 +39,11 @@ spikes/
 
 # Compiled Emerald theme; built reproducibly from web/emerald-snm by build-web.sh
 /web/themes/emerald/
+
+# Local deployment and bootstrap secrets
+/deploy/docker/.env
+/deploy/docker/data/
+master.env
+agent.env
+.env.local
+.env.*.local

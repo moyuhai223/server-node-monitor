@@ -13,6 +13,8 @@ public static class EnvAlias
         ("SNM_PUBLIC_BASE_URL", "Snm:PublicBaseUrl"),
         ("SNM_FORWARD_LIMIT", "Snm:ForwardLimit"),
         ("SNM_TIMEZONE", "Snm:TimeZone"),
+        ("SNM_ADMIN_ORIGIN", "Snm:AdminOrigin"),
+        ("SNM_TRUST_SAME_ORIGIN_THEMES", "Snm:TrustSameOriginThemes"),
         ("SNM_ADMIN_USER", "Snm:Admin:User"),
         ("SNM_ADMIN_PASSWORD", "Snm:Admin:Password"),
         ("SNM_JWT_SECRET", "Snm:Jwt:Secret"),
@@ -35,7 +37,9 @@ public static class EnvAlias
         foreach (var (env, key) in Scalars)
         {
             var v = getEnv(env);
-            if (!string.IsNullOrWhiteSpace(v)) yield return new(key, v.Trim());
+            // Preserve the password exactly: SeedAsync rejects whitespace instead of silently changing it.
+            if (env == "SNM_ADMIN_PASSWORD" && v is not null) yield return new(key, v);
+            else if (!string.IsNullOrWhiteSpace(v)) yield return new(key, v.Trim());
         }
 
         foreach (var (env, key) in Lists)

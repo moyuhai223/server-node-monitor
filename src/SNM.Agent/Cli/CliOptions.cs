@@ -18,7 +18,6 @@ internal sealed class CliOptions
     public string[]? NetIf;
     public string[]? DiskInclude;
     public string Transport = "auto";
-    public bool Insecure;
     public LogLevel LogLevel = LogLevel.Information;
     public string? EnvFile;
 
@@ -81,7 +80,8 @@ internal sealed class CliOptions
         opts.NetIf = SplitList(Get("net-if", "SNM_NET_IF"));
         opts.DiskInclude = SplitList(Get("disk-include", "SNM_DISK_INCLUDE"));
         opts.Transport = (Get("transport", "SNM_TRANSPORT") ?? "auto").Trim().ToLowerInvariant();
-        opts.Insecure = flags.Contains("insecure") || Get("insecure", "SNM_INSECURE") is "1" or "true";
+        if (flags.Contains("insecure") || Get("insecure", "SNM_INSECURE")?.Trim().ToLowerInvariant() is "1" or "true")
+        { error = "TLS certificate validation is mandatory. Install a trusted certificate and remove --insecure / SNM_INSECURE."; return false; }
 
         var intervalRaw = Get("interval", "SNM_INTERVAL");
         if (!string.IsNullOrWhiteSpace(intervalRaw))
@@ -108,14 +108,22 @@ internal sealed class CliOptions
 
         if (opts.Server.Length == 0) { error = "--server (or SNM_SERVER) is required"; return false; }
         if (!Uri.TryCreate(opts.Server, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
-        { error = $"--server must be an http(s) origin such as https://monitor.example.com, got: {opts.Server}"; return false; }
-        if (uri.AbsolutePath is not ("/" or "") || uri.Query.Length > 0) { error = "--server must be an origin without a path (the agent appends /hubs/agent)"; return false; }
+        { error = "--server must be an HTTPS origin such as https://monitor.example.com"; return false; }
+        if (uri.AbsolutePath is not ("/" or "") || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.UserInfo.Length > 0)
+        { error = "--server must be an origin without credentials, path, query or fragment"; return false; }
+        if (uri.Scheme == "http")
+        {
+            if (uri.Host is not ("127.0.0.1" or "localhost" or "[::1]") || opts.Proxy is not (null or "none"))
+            { error = "Remote agents require HTTPS; plaintext is only permitted for direct loopback development."; return false; }
+            opts.Proxy = "none";
+        }
+        opts.Server = uri.GetLeftPart(UriPartial.Authority);
         if (opts.Key.Length == 0) { error = "--key (or SNM_KEY) is required"; return false; }
         if (!IsKeyFormat(opts.Key)) { error = "--key has an invalid format (expected snmk_ + 43 characters)"; return false; }
         if (opts.Proxy is not null && opts.Proxy != "none")
         {
             if (!Uri.TryCreate(opts.Proxy, UriKind.Absolute, out var p) || p.Scheme is not ("http" or "https" or "socks5" or "socks4" or "socks4a"))
-            { error = $"--proxy must be http(s)://, socks5://, socks4:// or socks4a:// (or 'none'), got: {opts.Proxy}"; return false; }
+            { error = "--proxy must be http(s)://, socks5://, socks4:// or socks4a:// (or 'none')"; return false; }
         }
         return true;
     }
@@ -186,7 +194,7 @@ internal static class Usage
           --net-if <a,b>          SNM_NET_IF        NICs whose counters are summed (default: automatic filter)
           --disk-include </,/d>   SNM_DISK_INCLUDE  mount points to report (default: automatic filter)
           --transport <auto|websockets|longpolling>  SNM_TRANSPORT (default auto)
-          --insecure              SNM_INSECURE=1    accept invalid TLS certificates (testing only)
+          HTTPS with valid certificates is mandatory outside direct loopback development.
           --log-level <level>     SNM_LOG_LEVEL     trace|debug|info|warn|error (default info)
           --env-file <path>       SNM_ENV_FILE      KEY=VALUE file (used by the Windows scheduled task)
 

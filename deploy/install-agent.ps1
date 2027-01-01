@@ -46,9 +46,10 @@ if ($env:SNM_UNINSTALL -eq '1') {
 }
 
 if (-not $SnmServer) { Die 'SNM_SERVER is required, e.g. $env:SNM_SERVER = ''https://m.example.com''' }
-if ($SnmServer -notmatch '^https?://') { Die 'SNM_SERVER must be an http(s) origin such as https://m.example.com' }
+if ($ReleaseBase -notmatch '\Ahttps://([a-z0-9._-]+|\[[a-f0-9:]+\])(:[0-9]{1,5})?(/[a-z0-9._%~/-]*)?\z') { Die 'Agent download base must be an HTTPS URL' }
+if ($SnmServer -notmatch '\Ahttps://([a-z0-9._-]+|\[[a-f0-9:]+\])(:[0-9]{1,5})?\z') { Die 'Agent installation requires an HTTPS origin such as https://m.example.com' }
 if (-not $SnmKey) { Die 'SNM_KEY is required (create a node in the admin UI to get its snmk_... key)' }
-if ($SnmKey -notmatch '^snmk_[A-Za-z0-9_-]{43}$') { Die 'SNM_KEY has an unexpected format (expected snmk_ + 43 characters)' }
+if ($SnmKey -cnotmatch '\Asnmk_[A-Za-z0-9_-]{43}\z') { Die 'SNM_KEY has an unexpected format (expected snmk_ + 43 characters)' }
 
 function Get-SnmWindowsRid {
   # OS architecture is required: PowerShell itself may be running under emulation.

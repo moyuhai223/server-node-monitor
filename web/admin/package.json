@@ -14,7 +14,7 @@
     "@microsoft/signalr": "10.0.11",
     "@microsoft/signalr-protocol-msgpack": "10.0.11",
     "@vueuse/core": "^14.2.1",
-    "axios": "^1.16.1",
+    "axios": "1.22.0",
     "dayjs": "^1.11.21",
     "echarts": "^6.1.0",
     "lodash-es": "^4.18.1",
@@ -40,8 +40,21 @@
     "unocss": "^66.7.0",
     "unplugin-auto-import": "^21.0.0",
     "unplugin-vue-components": "^32.1.0",
-    "vite": "^8.0.14",
+    "vite": "8.2.6",
     "vite-plugin-router-warn": "^2.0.0",
     "vite-plugin-vue-devtools": "^8.1.2"
+  },
+  "overrides": {
+    "cross-spawn@7": "7.1.1",
+    "tinypool@2": "2.1.2",
+    "source-map-js@1": "1.2.2",
+    "postcss-selector-parser@7": "7.1.8",
+    "semver@6": "6.3.2",
+    "semver@7": "7.8.6",
+    "@modelcontextprotocol/server@2": "2.3.0",
+    "brace-expansion@5": "5.0.12",
+    "zod@4": "4.6.6",
+    "ws@7": "7.5.16",
+    "follow-redirects@1": "1.16.2"
   }
 }

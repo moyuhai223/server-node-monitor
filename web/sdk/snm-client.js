@@ -231,14 +231,26 @@ export function createClient(options = {}) {
     return node;
   }
 
-  let snapshotGeneration = 0;
+  let snapshotGeneration = 0, pendingSnapshot = null;
+  function invalidateSnapshot() {
+    snapshotGeneration++;
+    pendingSnapshot = null;
+  }
+  // A response from an old transport must not confirm a new session or replace a pushed snapshot.
   async function pullSnapshot(conn) {
+    if (pendingSnapshot) return pendingSnapshot;
     const generation = snapshotGeneration;
-    const snapshot = await conn.invoke('GetSnapshot');
-    if (!stopped && generation === snapshotGeneration) applySnapshot(snapshot);
+    const request = (async () => {
+      const snapshot = await conn.invoke('GetSnapshot');
+      if (!stopped && generation === snapshotGeneration) applySnapshot(snapshot);
+    })();
+    pendingSnapshot = request;
+    try { await request; }
+    finally { if (pendingSnapshot === request) pendingSnapshot = null; }
   }
   function applySnapshot(snapshot) {
-    snapshotGeneration++;
+    if (stopped || !Array.isArray(snapshot?.nodes)) return false;
+    invalidateSnapshot();
     applySite(snapshot.site);
     const seen = new Set();
     for (const n of snapshot.nodes || []) seen.add(upsertNode(n).id);
@@ -246,6 +258,7 @@ export function createClient(options = {}) {
     sortNodes();
     state.serverTs = num(snapshot.ts); state.lastUpdate = Date.now();
     emit('snapshot', state);
+    return true;
   }
 
   function applyBatch(batch) {
@@ -282,7 +295,7 @@ export function createClient(options = {}) {
       .build();
     c.serverTimeoutInMilliseconds = 45000;
     c.keepAliveIntervalInMilliseconds = 15000;
-    c.on('snapshot', (s) => { applySnapshot(s); setConnection('connected'); });
+    c.on('snapshot', (s) => { if (applySnapshot(s)) setConnection('connected'); });
     c.on('batch', applyBatch);
     c.on('nodes', applyNodes);
     // Snapshot/nodes replace route objects. A late repair must not resurrect
@@ -324,12 +337,20 @@ export function createClient(options = {}) {
       const node = state.byId.get(num(report.id));
       if (node) for (const update of report.updates) delta(node, update);
     });
-    c.onreconnecting((e) => setConnection('reconnecting', e || null));
-    c.onreconnected(async () => {
-      try { await pullSnapshot(c); } catch { /* the server also pushes a snapshot on connect */ }
-      setConnection('connected');
+    c.onreconnecting((e) => {
+      invalidateSnapshot();
+      if (!stopped) setConnection('reconnecting', e || null);
     });
-    c.onclose((e) => setConnection('disconnected', e || null));
+    c.onreconnected(async () => {
+      if (stopped || state.connection === 'connected') return; // A pushed snapshot may already have arrived.
+      invalidateSnapshot();
+      setConnection('connected'); // Link only. Consumers wait for the snapshot event before claiming fresh data.
+      try { await pullSnapshot(c); } catch { /* pending until push or explicit refresh */ }
+    });
+    c.onclose((e) => {
+      invalidateSnapshot();
+      if (!stopped) setConnection('disconnected', e || null);
+    });
     return c;
   }
 
@@ -346,12 +367,13 @@ export function createClient(options = {}) {
 
   async function stop() {
     stopped = true;
+    invalidateSnapshot();
     if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     if (connection) { try { await connection.stop(); } catch { /* ignore */ } }
     setConnection('idle');
   }
 
-  return { state, start, stop, on, off, fmt, drawSparkline, STATUS, sdkVersion: SDK_VERSION, refresh: async () => { if (connection) await pullSnapshot(connection); } };
+  return { state, start, stop, on, off, fmt, drawSparkline, STATUS, sdkVersion: SDK_VERSION, refresh: async () => { if (connection && !stopped && state.connection === 'connected') await pullSnapshot(connection); } };
 }
 
 export const SNM = { SDK_VERSION, STATUS, HISTORY_POINTS, createClient, fmt, drawSparkline, num };

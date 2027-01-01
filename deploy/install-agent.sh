@@ -109,9 +109,10 @@ fi
 
 # ---------------------------------------------------------------- validation
 [ -n "$SNM_SERVER" ] || die "--server (or SNM_SERVER) is required, e.g. --server https://m.example.com"
-case "$SNM_SERVER" in http://*|https://*) ;; *) die "--server must be an http(s) origin such as https://m.example.com" ;; esac
+[[ "$SNM_SERVER" =~ ^https://([[:alnum:]._-]+|\[[[:xdigit:]:]+\])(:[0-9]{1,5})?$ ]] || die "Agent installation requires an HTTPS origin such as https://m.example.com"
+[[ "$RELEASE_BASE" =~ ^https://([[:alnum:]._-]+|\[[[:xdigit:]:]+\])(:[0-9]{1,5})?(/[[:alnum:]._%~/-]*)?$ ]] || die "Agent download base must be an HTTPS URL"
 [ -n "$SNM_KEY" ] || die "--key (or SNM_KEY) is required (create a node in the admin UI to get its snmk_... key)"
-printf '%s' "$SNM_KEY" | grep -Eq '^snmk_[A-Za-z0-9_-]{43}$' || die "the key has an unexpected format (expected snmk_ + 43 characters)"
+[[ "$SNM_KEY" =~ ^snmk_[A-Za-z0-9_-]{43}$ ]] || die "the key has an unexpected format (expected snmk_ + 43 characters)"
 if [ -n "$INTERVAL" ]; then printf '%s' "$INTERVAL" | grep -Eq '^[0-9]+$' || die "--interval must be a number of milliseconds"; fi
 
 # ---------------------------------------------------------------- architecture / tools
@@ -126,8 +127,8 @@ if [ "$DRY_RUN" != 1 ]; then
   fi
 fi
 command -v sha256sum >/dev/null 2>&1 || die "sha256sum is required (coreutils)"
-if command -v curl >/dev/null 2>&1; then DL="curl -fsSL --retry 3 --connect-timeout 15 -o"
-elif command -v wget >/dev/null 2>&1; then DL="wget -q --tries=3 --timeout=15 -O"
+if command -v curl >/dev/null 2>&1; then DL="curl -fsSL --proto =https --proto-redir =https --retry 3 --connect-timeout 15 -o"
+elif command -v wget >/dev/null 2>&1; then DL="wget --https-only -q --tries=3 --timeout=15 -O"
 else die "curl or wget is required"; fi
 # reuse --proxy for the download itself
 case "$PROXY" in http://*|https://*) export https_proxy="$PROXY" http_proxy="$PROXY" ;; socks5://*|socks4*://*) export ALL_PROXY="$PROXY" ;; esac

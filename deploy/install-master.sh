@@ -15,7 +15,7 @@
 #   --listen URL         full Kestrel URL, overrides --port (e.g. http://0.0.0.0:5080)
 #   --public-url URL     public address used in agent install scripts, e.g. https://m.example.com
 #   --admin-user NAME    initial admin user (default admin; first install only)
-#   --admin-password PW  initial admin password (default: generated and printed once; first install only)
+#   --admin-password PW  initial admin password (default: generated in the root-only environment file; first install only)
 #   --data-dir DIR       data directory (default /var/lib/snm-master; first install only)
 #   --timezone TZ        IANA time zone seed (default: system time zone; first install only)
 #   --nginx DOMAIN       also write an nginx reverse-proxy site for DOMAIN (plain HTTP; add TLS with certbot)
@@ -94,8 +94,8 @@ done
 have() { command -v "$1" >/dev/null 2>&1; }
 
 dl() { # url dest
-  if have curl; then curl -fsSL --retry 3 --connect-timeout 15 -o "$2" "$1"
-  elif have wget; then wget -q --tries=3 --timeout=15 -O "$2" "$1"
+  if have curl; then curl -fsSL --proto =https --proto-redir =https --retry 3 --connect-timeout 15 -o "$2" "$1"
+  elif have wget; then wget --https-only -q --tries=3 --timeout=15 -O "$2" "$1"
   else die "curl or wget is required"; fi
 }
 
@@ -154,9 +154,9 @@ os_check() {
 resolve_version() {
   if [ -z "$VERSION" ]; then
     if have curl; then
-      VERSION=$(curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##')
+      VERSION=$(curl -fsSIL --proto =https --proto-redir =https -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" 2>/dev/null | sed -E 's#.*/tag/##')
     else
-      VERSION=$(wget -qO- "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
+      VERSION=$(wget --https-only -qO- "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1)
     fi
     [ -n "$VERSION" ] && [ "$VERSION" != "latest" ] || die "cannot resolve the latest release; pass --version vX.Y.Z"
   fi
@@ -171,7 +171,7 @@ do_status() {
   local listen port
   listen=$(env_get SNM_LISTEN); port=$(port_of "${listen:-http://127.0.0.1:5080}")
   if have curl; then
-    echo "health: $(curl -fsS "http://127.0.0.1:$port/api/health" 2>/dev/null || echo 'not responding')"
+    echo "health: $(curl -fsS "http://127.0.0.1:$port/healthz" 2>/dev/null || echo 'not responding')"
   fi
 }
 
@@ -228,17 +228,22 @@ do_install() {
     [ -n "$LISTEN" ] || LISTEN="http://127.0.0.1:$PORT"
     DATA_DIR=${DATA_DIR:-$DATA_DIR_DEFAULT}
     if [ -z "$PUBLIC_URL" ]; then
-      local def=""; [ -n "$NGINX_DOMAIN" ] && def="http://$NGINX_DOMAIN"
+      local def=""; [ -n "$NGINX_DOMAIN" ] && def="https://$NGINX_DOMAIN"
       ask PUBLIC_URL "Public base URL for agent install scripts (e.g. https://m.example.com, empty = set later)" "$def"
     fi
     PUBLIC_URL=${PUBLIC_URL%/}
     if [ -n "$PUBLIC_URL" ]; then
-      case "$PUBLIC_URL" in http://*|https://*) ;; *) die "--public-url must start with http:// or https://" ;; esac
+      [[ "$PUBLIC_URL" =~ ^https://([[:alnum:]._-]+|\[[[:xdigit:]:]+\])(:[0-9]{1,5})?$ ]] || die "--public-url must be an HTTPS origin"
     fi
     if [ -z "$ADMIN_PASSWORD" ]; then
-      if interactive; then ask ADMIN_PASSWORD "Initial admin password (empty = generate)" ""; fi
-      [ -n "$ADMIN_PASSWORD" ] || { ADMIN_PASSWORD=$(gen_password); GENERATED_PW=1; }
+      if interactive; then
+        printf 'Initial admin password (empty = generate): ' > /dev/tty
+        IFS= read -r -s ADMIN_PASSWORD < /dev/tty || ADMIN_PASSWORD=""
+        printf '\n' > /dev/tty
+      fi
+      [ -n "$ADMIN_PASSWORD" ] || ADMIN_PASSWORD=$(gen_password)
     fi
+    [[ "$ADMIN_PASSWORD" =~ ^[A-Za-z0-9_@%+=.,:!/-]{12,64}$ ]] && [[ "${ADMIN_PASSWORD,,}" != 'changeme-now-2026!' ]] || die 'Choose a unique 12–64 character password using letters, digits or _@%+=.,:!/-'
     [ -n "$TIMEZONE" ] || TIMEZONE=$(detect_tz)
   fi
   local PORT_EFFECTIVE; PORT_EFFECTIVE=$(port_of "$LISTEN")
@@ -360,7 +365,7 @@ UNIT
   echo "  config     : $ENV_FILE      data: $DATA_DIR      program: $APP_DIR (previous: $APP_DIR.old)"
   if [ "$EXISTING" = 0 ]; then
     echo "  admin user : $ADMIN_USER"
-    if [ "${GENERATED_PW:-0}" = 1 ]; then echo "  password   : $ADMIN_PASSWORD   (generated; shown only once - change it in 系统设置 → 安全)"; else echo "  password   : (as provided)"; fi
+    echo "  password   : read the root-only $ENV_FILE locally; remove SNM_ADMIN_PASSWORD after initialization"
   fi
   echo
   echo "Next steps:"
@@ -385,6 +390,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name $NGINX_DOMAIN;
+    access_log off;  # do not log query tokens or installation URLs
     client_max_body_size 1m;
 
     location /hubs/ {

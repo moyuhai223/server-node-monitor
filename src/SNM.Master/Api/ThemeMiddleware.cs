@@ -68,6 +68,15 @@ public sealed class ThemeMiddleware(RequestDelegate next, ThemeService themes)
         // per-theme URL. Themes therefore never share cached URLs, and switching themes is just a reload.
         var mounted = path.StartsWith("/themes/", StringComparison.OrdinalIgnoreCase);
         var isEntry = contentType.StartsWith("text/html", StringComparison.Ordinal) && (rel.Length == 0 || string.Equals(rel, theme.Entry, StringComparison.OrdinalIgnoreCase));
+        // Apply framing policy in HTTP headers, including on HEAD / 304. Meta CSP cannot set frame-ancestors.
+        // Keep existing third-party theme integrations independent of the default dashboard.
+        if (theme.Id == ThemeService.DefaultId && contentType.StartsWith("text/html", StringComparison.Ordinal))
+        {
+            var headers = ctx.Response.Headers;
+            headers.Append("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'none'");
+            headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
+            headers.TryAdd("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), fullscreen=(self)");
+        }
         var info = new FileInfo(file);
         var etag = $"\"{theme.Id}-{theme.CacheGeneration:N}-{(mounted ? "m" : "r")}-{info.Length:x}-{info.LastWriteTimeUtc.Ticks:x}\"";
         ctx.Response.Headers.ETag = etag;

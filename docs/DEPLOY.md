@@ -1,3 +1,5 @@
+> **本地加固版以 [HARDENING.md](HARDENING.md) 为准**。上游镜像和脚本并未同步此包，请使用本地源码构建。
+
 > 本文件是最终采纳的设计(候选方案 A),已按实现落地;与实现的差异见 docs/IMPLEMENTATION_NOTES.md。
 
 # DEPLOY — 部署、安装脚本、CI、配置对照、升级与备份(候选方案 A)
@@ -59,7 +61,8 @@ SNM_DATA_DIR=/var/lib/snm-master
 SNM_PUBLIC_BASE_URL=https://m.example.com
 SNM_KNOWN_PROXIES=127.0.0.1,::1
 SNM_ADMIN_USER=admin
-SNM_ADMIN_PASSWORD=ChangeMe-Now-2026!
+# 新库必须在启动前设置唯一的 12–64 字符密码，建库后移除
+SNM_ADMIN_PASSWORD=
 # SNM_JWT_SECRET=<64+ 随机字符,不设则自动生成并存库>
 # SNM_TIMEZONE=Asia/Shanghai
 # SNM_LOG_LEVEL=Information
@@ -106,59 +109,13 @@ WantedBy=multi-user.target
 ```bash
 cp deploy/systemd/snm-master.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now snm-master
-journalctl -u snm-master -f      # 首次启动会打印随机管理员密码(若未设置 SNM_ADMIN_PASSWORD)
+journalctl -u snm-master -f      # 检查启动状态；日志不含初始密码
 ```
 
 ### 2.3 Nginx(`deploy/nginx/snm.conf`)
 
-```nginx
-map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+请直接使用 [Nginx 配置](../deploy/nginx/snm.conf)，包含不记录 URL 的 `snm_safe` 日志格式、TLS、WebSocket 与转发头设置。`log_format` 放在 `http` 层；使用前替换域名和证书路径，并用 `nginx -t` 验证。
 
-server {
-    listen 80;
-    server_name m.example.com;
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl;
-    http2 on;
-    server_name m.example.com;
-
-    ssl_certificate     /etc/letsencrypt/live/m.example.com/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/m.example.com/privkey.pem;
-
-    client_max_body_size 1m;
-    gzip on; gzip_types text/plain text/css application/javascript application/json image/svg+xml;
-
-    # SignalR hubs: WebSocket upgrade + long timeouts (keep-alive ping every 15 s)
-    location /hubs/ {
-        proxy_pass http://127.0.0.1:5080;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_read_timeout 120s;
-        proxy_send_timeout 120s;
-        proxy_buffering off;
-    }
-
-    location / {
-        proxy_pass http://127.0.0.1:5080;
-        proxy_http_version 1.1;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Host $host;
-        proxy_read_timeout 60s;
-    }
-}
-```
 
 - Master 只信任 `KnownProxies`(默认 loopback)发来的 `X-Forwarded-For`,因此探针公网 IP = Nginx 看到的 `$remote_addr`。
 - 若前面还有 Cloudflare:在 Nginx 中改为 `proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`(并按 Cloudflare 官方列表限制来源),Master 无需改动;或者设置 `SNM_FORWARD_LIMIT=2` 并把 Cloudflare 网段加入 `SNM_KNOWN_NETWORKS`。
@@ -168,69 +125,18 @@ server {
 1. 网站 → 创建网站 → 反向代理,域名 `m.example.com`,代理地址 `http://127.0.0.1:5080`。
 2. 该网站 → 反向代理 → 编辑 `/` 规则:开启 **WebSocket** 支持(1Panel 会写入 `Upgrade/Connection` 头);若版本无此开关,手动在配置中加入 §2.3 `location /hubs/` 块。
 3. 证书:1Panel 申请 Let's Encrypt 并开启强制 HTTPS。
-4. 1Panel 的 OpenResty 与 Master 同机 → `SNM_KNOWN_PROXIES` 保持默认;若 OpenResty 在 Docker 网络中,把其网段填入 `SNM_KNOWN_NETWORKS=172.16.0.0/12`。
+4. 1Panel 的 OpenResty 与 Master 同机 → `SNM_KNOWN_PROXIES` 保持默认;若 OpenResty 在 Docker 网络中,仅将实际网关 IP 填入 `SNM_KNOWN_PROXIES`。
 5. 验证:浏览器打开 `https://m.example.com/admin/`;`curl -sI https://m.example.com/hubs/public/negotiate -X POST` 应返回 200 JSON;后台“系统信息”页可见 `hubs.publicClients`。
 
 ### 2.5 Docker
 
-`deploy/docker/Dockerfile`:
+直接使用本包的 [Dockerfile](../deploy/docker/Dockerfile) 与 [Compose 配置](../deploy/docker/docker-compose.yml)。先准备数据目录、设置公开域名及可信代理；新库还需设置初始化密码。请在项目根目录运行：
 
-```dockerfile
-# ---- web assets ----
-FROM node:22-alpine AS web
-WORKDIR /src
-COPY web/admin/package.json web/admin/package-lock.json web/admin/
-COPY web/public/package.json web/public/package-lock.json web/public/
-RUN cd web/admin && npm ci --no-audit --no-fund && cd ../public && npm ci --no-audit --no-fund
-COPY web/ web/
-COPY scripts/build-web.sh scripts/
-RUN bash scripts/build-web.sh --out /out/wwwroot --skip-install
-
-# ---- master build ----
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
-WORKDIR /src
-COPY global.json Directory.Build.props Directory.Packages.props ./
-COPY src/SNM.Contracts/SNM.Contracts.csproj src/SNM.Contracts/
-COPY src/SNM.Master/SNM.Master.csproj src/SNM.Master/
-RUN dotnet restore src/SNM.Master/SNM.Master.csproj
-COPY src/ src/
-COPY --from=web /out/wwwroot src/SNM.Master/wwwroot
-ARG VERSION=1.0.0
-RUN dotnet publish src/SNM.Master/SNM.Master.csproj -c Release -o /app --no-restore -p:Version=$VERSION
-
-# ---- runtime ----
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
-WORKDIR /app
-COPY --from=build /app .
-ENV SNM_LISTEN=http://0.0.0.0:5080 \
-    SNM_DATA_DIR=/data \
-    SNM_KNOWN_NETWORKS=172.16.0.0/12,10.0.0.0/8,192.168.0.0/16 \
-    ASPNETCORE_ENVIRONMENT=Production
-RUN mkdir -p /data && chown $APP_UID:$APP_UID /data
-VOLUME /data
-EXPOSE 5080
-USER $APP_UID
-ENTRYPOINT ["dotnet", "SNM.Master.dll"]
+```bash
+docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
-`deploy/docker/docker-compose.yml`:
-
-```yaml
-services:
-  snm-master:
-    image: ghcr.io/moyuhai223/snm-master:1.0.0
-    container_name: snm-master
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:5080:5080"        # 仍由宿主机 Nginx/1Panel 反代
-    environment:
-      SNM_ADMIN_USER: admin
-      SNM_ADMIN_PASSWORD: ChangeMe-Now-2026!
-      SNM_PUBLIC_BASE_URL: https://m.example.com
-      SNM_TIMEZONE: Asia/Shanghai
-    volumes:
-      - ./data:/data                 # 宿主机目录需 chown 1654:1654(镜像内 app 用户)
-```
+验证成功后移除初始化密码，重建容器；详见[部署与升级](HARDENING.md)。
 
 ---
 
@@ -635,14 +541,14 @@ jobs:
 | `SNM_KNOWN_NETWORKS` | `Snm:KnownNetworks` | 空 | 反代网段(CIDR) |
 | `SNM_FORWARD_LIMIT` | `Snm:ForwardLimit` | 1 | 代理层数 |
 | `SNM_TIMEZONE` | `Snm:TimeZone` | 服务器本地 | 站点时区(首启写入设置) |
-| `SNM_ADMIN_USER` / `SNM_ADMIN_PASSWORD` | `Snm:Admin:User/Password` | `admin` / 随机 | 首次初始化 |
+| `SNM_ADMIN_USER` / `SNM_ADMIN_PASSWORD` | `Snm:Admin:User/Password` | `admin` / 必填 | 首次初始化，12–64 字符 |
 | `SNM_JWT_SECRET` | `Snm:Jwt:Secret` | 自动生成 | JWT 签名密钥 |
 | `SNM_GEOIP_ENABLED` / `SNM_GEOIP_BASE_URL` | `Snm:GeoIp:*` | `true` / GitHub Releases | GeoIP |
 | `SNM_GEOIP_DATASET` | `Snm:GeoIp:Dataset` | `server-country` | 数字 CSV 文件名前缀 |
 | `SNM_LOG_LEVEL` | `Logging:LogLevel:Default` | `Information` | 日志级别 |
 | `ASPNETCORE_ENVIRONMENT` | — | `Production` | 环境 |
 
-Agent 侧环境变量见 PROTOCOL.md §7.2(`SNM_SERVER`、`SNM_KEY`、`SNM_PROXY`、`SNM_INTERVAL`、`SNM_NAME`、`SNM_NET_IF`、`SNM_DISK_INCLUDE`、`SNM_TRANSPORT`、`SNM_INSECURE`、`SNM_LOG_LEVEL`)。
+Agent 侧环境变量见 PROTOCOL.md §7.2(`SNM_SERVER`、`SNM_KEY`、`SNM_PROXY`、`SNM_INTERVAL`、`SNM_NAME`、`SNM_NET_IF`、`SNM_DISK_INCLUDE`、`SNM_TRANSPORT`、`SNM_LOG_LEVEL`)。
 
 ### GeoIP 定位库升级与镜像
 

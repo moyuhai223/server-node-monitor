@@ -85,7 +85,6 @@
 ```json
 { "code": 0, "message": "OK", "data": {
   "accessToken": "eyJhbGciOiJIUzI1NiIs...",
-  "refreshToken": "8fQ2m0v4d7w9Kx1LrTnB3sHcYpUeZ6aGqIjRfM5NwVo",
   "tokenType": "Bearer", "expiresIn": 7200 } }
 ```
 
@@ -93,11 +92,11 @@
 
 ### 2.2 `POST /api/auth/refresh`(公开)
 
-请求 `{ "refreshToken": "..." }` → 响应同 2.1(新 access + **新** refresh,旧 refresh 撤销)。失败 `401/10011`。
+携带登录时收到的 `snm_refresh` Cookie，请求 `{}` → 响应同 2.1，Cookie 轮换，旧令牌撤销。失败 `401/10011`。登录与刷新均不在 JSON 中返回刷新令牌；兼容旧客户端在请求体内提交已有的刷新令牌。
 
 ### 2.3 `POST /api/auth/logout`
 
-请求 `{ "refreshToken": "...", "all": false }`(两者可选)→ 撤销指定令牌;`all=true` 撤销该用户全部并 `TokenVersion++`。响应 `data: {}`。
+请求 `{ "all": false }` 并携带 Cookie → 撤销当前令牌;`all=true` 撤销该用户全部并 `TokenVersion++`。响应 `data: {}`。
 
 `all=true` 提交后，Master 从管理推送名单移除该用户旧版本的连接，并主动断开这些 `/hubs/admin` 连接；重新登录获取新令牌后可重新连接。单次退出不改变其他连接，也不影响公共页面和探针。
 

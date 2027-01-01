@@ -64,6 +64,7 @@ builder.Host.UseSystemd();
 
 // ---- 4. services
 builder.Services.AddSingleton(paths);
+builder.Services.AddSingleton(new OriginBoundary(snm));
 builder.Services.AddSingleton<StartupInitializer>();
 builder.Services.AddHostedService<StartupHostedService>();
 builder.Services.ConfigureHttpJsonOptions(o => ApiJson.Configure(o.SerializerOptions));
@@ -78,15 +79,20 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 {
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
     o.ForwardLimit = Math.Max(1, snm.ForwardLimit);
+    // An empty pair of trust lists means trust-all in the forwarding middleware.
+    if (snm.KnownProxies.Length == 0 && snm.KnownNetworks.Length == 0)
+        o.ForwardedHeaders = ForwardedHeaders.None;
     o.KnownProxies.Clear();
     o.KnownIPNetworks.Clear();
     foreach (var p in snm.KnownProxies)
     {
-        if (IPAddress.TryParse(p, out var ip)) o.KnownProxies.Add(ip);
+        if (!IPAddress.TryParse(p, out var ip)) throw new InvalidOperationException("Invalid SNM_KNOWN_PROXIES entry");
+        o.KnownProxies.Add(ip);
     }
     foreach (var n in snm.KnownNetworks)
     {
-        if (System.Net.IPNetwork.TryParse(n, out var net)) o.KnownIPNetworks.Add(net);
+        if (!System.Net.IPNetwork.TryParse(n, out var net)) throw new InvalidOperationException("Invalid SNM_KNOWN_NETWORKS entry");
+        o.KnownIPNetworks.Add(net);
     }
 });
 
@@ -151,8 +157,17 @@ builder.Services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationSc
         OnMessageReceived = async ctx =>
         {
             if (!ctx.Request.Path.StartsWithSegments(HubRoutes.Admin)) return;
-            // Prefer single-use /api/auth/hub-ticket so long-lived JWTs never land in proxy query logs.
-            var raw = ctx.Request.Query.TryGetValue("access_token", out var q) && !string.IsNullOrEmpty(q) ? q.ToString() : null;
+            // WebSockets may use a short-lived one-time ticket in the URL, never a bearer JWT.
+            string? raw = null;
+            if (ctx.Request.Query.TryGetValue("access_token", out var q))
+            {
+                if (q.Count != 1 || q[0] is not { } ticket || !ticket.StartsWith(AdminHubTicketService.TicketPrefix, StringComparison.Ordinal))
+                {
+                    ctx.Fail("Admin hub URLs require a one-time ticket");
+                    return;
+                }
+                raw = ticket;
+            }
             if (raw is null && ctx.Request.Headers.Authorization.FirstOrDefault() is { } authHeader
                 && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
             {
@@ -223,6 +238,20 @@ await using var app = builder.Build();
 
 // ---- 5. pipeline (docs/DESIGN.md 5)
 app.UseForwardedHeaders();
+var boundary = app.Services.GetRequiredService<OriginBoundary>();
+app.Use(async (ctx, next) =>
+{
+    if (ctx.Request.Path.StartsWithSegments("/api") || ctx.Request.Path.StartsWithSegments("/install") ||
+        ctx.Request.Path.StartsWithSegments("/hubs/admin")) ctx.Response.Headers.CacheControl = "no-store";
+    var rejection = boundary.Reject(ctx.Request);
+    if (rejection != 0)
+    {
+        ctx.Response.StatusCode = rejection;
+        ctx.Response.Headers.CacheControl = "no-store";
+        return;
+    }
+    await next();
+});
 app.Use(async (ctx, next) =>
 {
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";

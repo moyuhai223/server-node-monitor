@@ -1,10 +1,14 @@
 <template>
-  <div class="wh-full flex-col bg-gradient-to-br from-#1c2a4a via-#2F6FED to-#7fb2ff">
+  <div class="wh-full flex-col from-#1c2a4a via-#2F6FED to-#7fb2ff bg-gradient-to-br">
     <div class="m-auto max-w-760 min-w-345 f-c-c rounded-12 bg-white/95 p-12 card-shadow dark:bg-#1f1f23/95">
       <div class="hidden w-360 flex-col justify-center px-28 py-40 md:flex">
         <img src="@/assets/images/logo.svg" class="h-56 w-56" alt="logo">
-        <h1 class="mt-20 text-26 font-bold">Server Node Monitor</h1>
-        <p class="mt-8 text-15 opacity-70">服务器节点监控 · 资产台账 · 智能告警</p>
+        <h1 class="mt-20 text-26 font-bold">
+          Server Node Monitor
+        </h1>
+        <p class="mt-8 text-15 opacity-70">
+          服务器节点监控 · 资产台账 · 智能告警
+        </p>
         <ul class="mt-24 text-13 leading-24 opacity-60">
           <li>· 2 秒级实时性能看板</li>
           <li>· 流量 Delta 精准计费</li>
@@ -106,8 +110,8 @@ async function handleLogin() {
       router.push('/')
     }
   }
-  catch (error) {
-    console.error(error)
+  catch {
+    // The HTTP interceptor reports failures; never log a login request body.
   }
   loading.value = false
 }

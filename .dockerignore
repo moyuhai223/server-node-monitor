@@ -1,0 +1,17 @@
+**/node_modules
+**/bin
+**/obj
+**/.git
+data/
+deploy/docker/data/
+deploy/docker/.env
+**/*.db*
+**/*.key
+**/*.pem
+**/master.env
+**/agent.env
+**/.env.local
+**/.env.*.local
+src/SNM.Master/wwwroot/*
+web/sdk/dist/
+web/themes/emerald/

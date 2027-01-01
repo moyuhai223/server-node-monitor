@@ -17,7 +17,7 @@ public sealed record InstallScriptInfo(string Os, string Token, DateTime Expires
 /// <summary>One-click installer generation (docs/API.md 4.10-4.11, docs/DEPLOY.md 4): short-lived hashed tokens + rendered templates.</summary>
 public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFactory, NodeRegistry registry, SettingsService settings, ILogger<InstallScriptService> logger)
 {
-    private static readonly Regex UrlRule = new(@"^https?://[A-Za-z0-9.\-:/_\[\]%~]+$", RegexOptions.Compiled);
+    private static readonly Regex UrlRule = new(@"^https://[A-Za-z0-9.\-:/_\[\]%~]+$", RegexOptions.Compiled);
     private static readonly Regex KeyRule = new(@"^snmk_[A-Za-z0-9_-]{43}$", RegexOptions.Compiled);
     private static readonly string ShTemplate = LoadResource("install-agent.sh");
     private static readonly string Ps1Template = LoadResource("install-agent.ps1");
@@ -39,9 +39,15 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
     public string ResolveBaseUrl(HttpRequest request)
     {
         var configured = settings.Snapshot.PublicBaseUrl;
-        if (configured.Length > 0) return configured.TrimEnd('/');
+        if (configured.Length > 0)
+        {
+            if (!Uri.TryCreate(configured, UriKind.Absolute, out var origin) || origin.Scheme != Uri.UriSchemeHttps
+                || origin.UserInfo.Length != 0 || origin.AbsolutePath != "/" || origin.Query.Length != 0 || origin.Fragment.Length != 0)
+                throw ApiException.Business(422, ApiCodes.StateNotAllowed, "安装探针需要 HTTPS 公开地址（不含路径或凭据）");
+            return origin.GetLeftPart(UriPartial.Authority);
+        }
         var proto = request.Scheme;
-        if (proto is not ("http" or "https"))
+        if (proto != Uri.UriSchemeHttps)
             throw ApiException.Business(422, ApiCodes.StateNotAllowed, "无法推导公开地址,请先在系统设置中填写 site.publicBaseUrl");
         var host = request.Host;
         if (!host.HasValue || string.IsNullOrWhiteSpace(host.Host))
@@ -112,9 +118,7 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
         row.LastUsedAt = now;
         row.LastUsedIp = remoteIp is { Length: <= 45 } ? remoteIp : null;
         await db.SaveChangesAsync(ct);
-        string baseUrl;
-        try { baseUrl = ResolveBaseUrl(request); }
-        catch (ApiException) { baseUrl = settings.Snapshot.PublicBaseUrl.Length > 0 ? settings.Snapshot.PublicBaseUrl : $"{request.Scheme}://{request.Host}"; }
+        var baseUrl = ResolveBaseUrl(request);
         logger.LogInformation("Install script for node {NodeId} ({Name}) served to {Ip}", node.Id, node.Meta.PublicName, remoteIp);
         return Render(NormalizeOs(os), node.Meta, baseUrl);
     }
@@ -123,7 +127,7 @@ public sealed class InstallScriptService(IDbContextFactory<SnmDbContext> dbFacto
     {
         var release = settings.Snapshot.ReleaseBaseUrl;
         if (!UrlRule.IsMatch(serverUrl)) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "公开地址含有非法字符");
-        if (release.Length > 0 && !UrlRule.IsMatch(release)) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "探针下载地址含有非法字符");
+        if (release.Length > 0 && !UrlRule.IsMatch(release)) throw ApiException.Business(422, ApiCodes.StateNotAllowed, "请使用有效的 HTTPS 探针下载地址");
         if (!KeyRule.IsMatch(node.AgentKey)) throw new InvalidOperationException("agent key has an unexpected format");
         var template = os == "windows" ? Ps1Template : ShTemplate;
         var safeName = Regex.Replace(node.PublicName, "[^\\p{L}\\p{N} ._\\-]", "_");

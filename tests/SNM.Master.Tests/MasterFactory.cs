@@ -21,6 +21,8 @@ public sealed class MasterFactory : WebApplicationFactory<Program>, IAsyncLifeti
         builder.UseEnvironment("Testing");
         builder.UseSetting("Snm:DataDir", DataDir);
         builder.UseSetting("Snm:GeoIp:Enabled", "false");
+        // Existing theme management tests exercise explicit trusted single-origin mode.
+        builder.UseSetting("Snm:TrustSameOriginThemes", "true");
         builder.UseSetting("Snm:Admin:User", AdminUser);
         builder.UseSetting("Snm:Admin:Password", AdminPassword);
         builder.UseSetting("Snm:PublicBaseUrl", "https://m.test");
@@ -73,6 +75,13 @@ public sealed class MasterFactory : WebApplicationFactory<Program>, IAsyncLifeti
         var token = doc.GetProperty("data").GetProperty("accessToken").GetString()!;
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
+    }
+
+    public static string RefreshFromCookie(HttpResponseMessage response)
+    {
+        var prefix = SNM.Master.Api.Endpoints.AuthEndpoints.RefreshCookieName + "=";
+        var header = response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(prefix, StringComparison.Ordinal));
+        return header.Split(';')[0][prefix.Length..];
     }
 
     public static async Task<JsonElement> DataAsync(HttpResponseMessage resp)

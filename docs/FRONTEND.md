@@ -66,10 +66,10 @@ VITE_AXIOS_BASE_URL = '/api'
 |---|---|
 | `src/settings.js` | `basePermissions = []`(移除外链菜单);`defaultPrimaryColor='#2F6FED'`(可选);`layoutSettingVisible=true` 保留 |
 | `src/api/index.js` | `getUser` 保留;`refreshToken: data => request.post('/auth/refresh', data, { needToken: false, needTip: false })`;`logout: data => request.post('/auth/logout', data, { needTip: false })`;删除 `switchCurrentRole`;保留 `getRolePermissions`、`validateMenuPath` |
-| `src/store/modules/auth.js` | state 增加 `refreshToken`;`setToken({accessToken, refreshToken})` 同时保存;`persist.pick=['accessToken','refreshToken']`;`logout()` 前调用 `useLiveStore().disconnect()` 并 `api.logout({refreshToken})`(忽略错误);删除 `switchCurrentRole` |
+| `src/store/modules/auth.js` | 只在内存中保存 access token，清理旧存储。刷新凭据交给浏览器的 HttpOnly Cookie 管理，退出调用 `api.logout({})` 并断开实时连接。 |
 | `src/utils/http/interceptors.js` | `resReject`:若 `status===401` 且请求不是 `/auth/login`、`/auth/refresh` 且 `config._retried!==true` → 调用单例 `refreshAccessToken()`(并发请求共享同一个 Promise)→ 成功则 `config._retried=true`、更新 `Authorization` 重发;失败或 `code===10011` → 走原 `resolveResError(401)` 弹窗登出 |
 | `src/utils/http/helpers.js` | 403/404/500 分支改为 `message = message ?? '默认文案'`(优先显示服务端 `message`);401 分支保持;新增 `case 429: message='请求过于频繁,请稍后再试'` |
-| `src/views/login/index.vue` | 删除验证码输入/图片/`initCaptcha`、“一键体验”按钮与 `quickLogin`;`lStorage` 只记住 `username`(不再保存密码);登录成功 `authStore.setToken(data)`(含 refreshToken);左侧横幅图替换为纯 CSS 渐变 + 标题“Server Node Monitor / 服务器节点监控”;删除 `login_banner.webp/login_bg.webp` 引用 |
+| `src/views/login/index.vue` | 删除验证码输入/图片/`initCaptcha`、“一键体验”按钮与 `quickLogin`;`lStorage` 只记住 `username`(不再保存密码);登录成功 `authStore.setToken(data)`(仅 access token);左侧横幅图替换为纯 CSS 渐变 + 标题“Server Node Monitor / 服务器节点监控”;删除 `login_banner.webp/login_bg.webp` 引用 |
 | `src/views/login/api.js` | 仅保留 `login` |
 | `src/store/helper.js` | `getUserInfo` 保持字段;`getPermissions` 保持(服务端返回菜单树) |
 | `src/router/basic-routes.js` | `Home` 的 `meta.title='总览大盘'`,`meta.keepAlive=true` |
@@ -141,12 +141,12 @@ export default {
 ## 3. 认证与 HTTP 层流程
 
 ```
-登录页 → POST /api/auth/login → authStore.setToken({accessToken, refreshToken}) → router.push(redirect || '/')
+登录页 → POST /api/auth/login → authStore.setToken({accessToken}) → router.push(redirect || '/')
 permission-guard → GET /api/user/detail + GET /api/role/permissions/tree → 动态添加路由 → 菜单
-任一请求 401 → refreshAccessToken()(单例 Promise)→ POST /api/auth/refresh {refreshToken}
-   成功 → setToken(新对) → 重放原请求(仅一次)→ liveStore.reconnect()(新 token)
+任一请求 401 → refreshAccessToken()(单例 Promise)→ POST /api/auth/refresh {} (Cookie 自动轮换)
+   成功 → setToken(新 access token) → 重放原请求(仅一次)→ liveStore.reconnect()(新 token)
    失败 → $dialog “登录已过期,是否重新登录?” → authStore.logout()
-退出 → POST /api/auth/logout {refreshToken} → 清 store → /login
+退出 → POST /api/auth/logout {} → 清 store → /login
 ```
 
 `refreshAccessToken` 位于 `src/utils/http/refresh.js`,避免循环依赖(只 import `useAuthStore` 与 `axios` 原生实例,不走带拦截器的 `request`)。
@@ -446,7 +446,7 @@ echo "web assets written to $OUT"
 
 ### 8.2 开发流程
 
-- `scripts/dev.sh`:`source scripts/env.sh` → 后台启动 Master(`SNM_DATA_DIR=./data/dev SNM_ADMIN_PASSWORD=admin123 ASPNETCORE_ENVIRONMENT=Development Snm__Dev__PublicSourceDir=web/public dotnet run --project src/SNM.Master`)→ 等待 `/healthz` → 若 `./data/dev/agent.key` 不存在则登录并创建节点 `本机` 保存 Key → 启动 Agent(`dotnet run --project src/SNM.Agent -- run --server http://127.0.0.1:5080 --key $(cat ./data/dev/agent.key) --log-level debug`)→ `Ctrl+C` 同时结束。
+- `scripts/dev.sh`:`source scripts/env.sh` → 后台启动 Master(`SNM_DATA_DIR=./data/dev SNM_ADMIN_PASSWORD="$SNM_ADMIN_PASSWORD" ASPNETCORE_ENVIRONMENT=Development Snm__Dev__PublicSourceDir=web/public dotnet run --project src/SNM.Master`)→ 等待 `/healthz` → 若 `./data/dev/agent.key` 不存在则登录并创建节点 `本机` 保存 Key → 启动 Agent(`dotnet run --project src/SNM.Agent -- run --server http://127.0.0.1:5080 --key $(cat ./data/dev/agent.key) --log-level debug`)→ `Ctrl+C` 同时结束。
 - 前端:`cd web/admin && npm run dev`(`http://localhost:3200/admin/`,代理到 5080);大屏直接访问 `http://127.0.0.1:5080/`(Development 从 `web/public` 实时读取;vendor 需先跑一次 `build-web.sh` 或手动复制)。
 
 ### 8.3 验收清单(M7/M8)

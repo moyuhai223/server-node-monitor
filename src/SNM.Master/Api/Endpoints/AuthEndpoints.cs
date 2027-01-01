@@ -111,7 +111,7 @@ public static class AuthEndpoints
         });
     }
 
-    private static object TokenBody(TokenPair pair) => new { accessToken = pair.AccessToken, refreshToken = pair.RefreshToken, tokenType = "Bearer", expiresIn = pair.ExpiresIn };
+    private static object TokenBody(TokenPair pair) => new { accessToken = pair.AccessToken, tokenType = "Bearer", expiresIn = pair.ExpiresIn };
 
     private static string? ReadRefreshToken(HttpContext ctx, string? bodyToken) =>
         !string.IsNullOrWhiteSpace(bodyToken) ? bodyToken : ctx.Request.Cookies[RefreshCookieName];

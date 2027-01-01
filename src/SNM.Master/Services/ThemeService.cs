@@ -27,10 +27,10 @@ public sealed record ThemeInfo(string Id, string Name, string Version, string? A
     internal Guid CacheGeneration { get; } = Guid.NewGuid();
     public bool OverridesBuiltIn { get; init; }
 
-    public object ToDto(bool active) => new
+    public object ToDto(bool active, string origin = "") => new
     {
         id = Id, name = Name, version = Version, author = Author, description = Description, homepage = Homepage, entry = Entry, sdk = Sdk, builtIn = BuiltIn, overridesBuiltIn = OverridesBuiltIn, active,
-        url = $"/themes/{Id}/", preview = Preview is null ? null : $"/themes/{Id}/{Preview}",
+        url = $"{origin}/themes/{Id}/", preview = Preview is null ? null : $"{origin}/themes/{Id}/{Preview}",
     };
 }
 
@@ -38,7 +38,7 @@ public sealed record ThemeInfo(string Id, string Name, string Version, string? A
 /// Public-dashboard theme registry (docs/THEMES.md): built-in themes ship in wwwroot/themes, user themes are unpacked into
 /// &lt;DataDir&gt;/themes/&lt;id&gt;. The active theme (setting site.theme) is served at "/", every installed theme at "/themes/{id}/".
 /// </summary>
-public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths paths, IHostEnvironment env, SettingsService settings, ILogger<ThemeService> logger)
+public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths paths, IHostEnvironment env, SettingsService settings, ILogger<ThemeService> logger, OriginBoundary boundary)
 {
     public const string DefaultId = "default";
     public const int SupportedSdk = 1;
@@ -76,6 +76,8 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
 
     public string UserDir => options.Value.Themes.UserDir.Length > 0 ? Path.GetFullPath(options.Value.Themes.UserDir) : Path.Combine(paths.DataDir, "themes");
 
+    public bool AllowUploads => boundary.AllowUploads;
+    public string ThemeOrigin => boundary.ThemeOrigin;
     public long MaxUploadBytes => options.Value.Themes.MaxUploadBytes;
 
     public IReadOnlyCollection<ThemeInfo> All
@@ -121,7 +123,9 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
     {
         var map = new Dictionary<string, ThemeInfo>(StringComparer.Ordinal);
         Scan(BuiltInDir, builtIn: true, map);
-        if (SeparateRoots)
+        if (!AllowUploads && Directory.Exists(UserDir))
+            logger.LogWarning("User themes are disabled until separate origins or explicit same-origin trust are configured. Existing files are preserved.");
+        if (SeparateRoots && AllowUploads)
         {
             // A stop between the two directory renames must not lose a previous installation.
             var backups = Path.Combine(UserDir, ".previous");
@@ -211,6 +215,7 @@ public sealed partial class ThemeService(IOptions<SnmOptions> options, DataPaths
 
     private async Task<ThemeInfo> InstallCoreAsync(Stream zipStream, string? restoreId, string? revision, CancellationToken ct)
     {
+        if (!AllowUploads) throw ApiException.Forbidden("请先配置独立管理域名或显式信任同源主题");
         var maxBytes = options.Value.Themes.MaxUploadBytes;
         if (!SeparateRoots) throw ApiException.BadRequest("上传目录不能与内置主题目录相同");
         var temp = Path.Combine(UserDir, ".staging", Guid.NewGuid().ToString("N"));
