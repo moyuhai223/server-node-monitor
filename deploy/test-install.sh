@@ -1,0 +1,23 @@
+#!/bin/sh
+# Non-root smoke test of a Linux bundle. Never starts host services.
+set -eu
+[ "$#" = 1 ] || exit 2
+bundle=$(realpath "$1")
+bench=$(realpath "$(dirname "$0")/../tools/bench.py")
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+tar -xzf "$bundle" -C "$work"
+cd "$work"/lightning-monitor-*-linux-*
+./install.sh verify
+./lightning-agent --sample | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["ram"]>0 and s["cores"]>0'
+if command -v systemd-analyze >/dev/null; then
+    mkdir "$work/units"
+    for name in lightning-master lightning-agent; do
+        sed "s|^ExecStart=/usr/local/bin/|ExecStart=$PWD/|" "$name.service" > "$work/units/$name.service"
+        systemd-analyze verify "$work/units/$name.service"
+    done
+fi
+python3 "$bench" . --requests 20 --clients 2 --nodes 3
+printf 'invalid\n' >> lightning-agent.service
+if ./install.sh verify >/dev/null 2>&1; then echo 'tamper not detected' >&2; exit 1; fi
+echo 'Linux package smoke test passed'

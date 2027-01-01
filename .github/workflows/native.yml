@@ -29,3 +29,34 @@ jobs:
             target/release/lightning-agent.exe
             README.md
             LICENSE
+  linux-packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+      - name: Build and test on matching Linux CPU
+        env:
+          TARGET_CC: musl-gcc
+        run: |
+          cargo +stable test --workspace --locked --target ${{ matrix.target }}
+          cargo +stable build --workspace --locked --release --target ${{ matrix.target }}
+          sh deploy/package.sh ${{ matrix.arch }} target/${{ matrix.target }}/release dist
+          sh deploy/test-install.sh dist/*.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lightning-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: dist/*

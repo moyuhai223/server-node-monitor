@@ -45,6 +45,8 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 
 ## 原生部署
 
+**Linux amd64 / arm64：** [离线安装、升级与回退](docs/linux.md)。下载对应架构的包后，先核对散列并执行 `./install.sh verify`。下面的手工部署与安装脚本二选一。
+
 - Master 只监听回环地址，默认 `127.0.0.1:5080`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
 - Linux 服务样例在 [deploy/systemd](deploy/systemd)。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。
 - Windows 使用两个独立的低权限账户，可通过任务计划程序在开机时启动，设置绝对路径。数据库和密钥放在用户专用目录。当前未提供 Windows 服务包装器。
