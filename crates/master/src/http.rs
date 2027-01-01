@@ -17,10 +17,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use lm_core::{Config, Coordinates, MAX_REPORT, Placement, REPORT_PATH};
 use serde::Deserialize;
 use std::{net::SocketAddr, sync::Arc};
+use time::OffsetDateTime;
 
 #[derive(Clone)]
 struct App {
@@ -126,11 +126,28 @@ pub fn router(
         .with_state(app)
 }
 async fn protect(req: Request, next: Next) -> Response {
-    let mut response = next.run(req).await;
+    // Fetch Metadata supplements CSRF tokens. The native agent does not send it.
+    let mut sites = req.headers().get_all("sec-fetch-site").iter();
+    let allowed = req.method() != axum::http::Method::POST
+        || match sites.next() {
+            None => true,
+            Some(site) => site == "same-origin" && sites.next().is_none(),
+        };
+    let mut response = if allowed {
+        next.run(req).await
+    } else {
+        StatusCode::FORBIDDEN.into_response()
+    };
     let h = response.headers_mut();
     for (name, value) in [
         ("cache-control", "no-store"),
         ("referrer-policy", "no-referrer"),
+        (
+            "permissions-policy",
+            "camera=(), microphone=(), geolocation=()",
+        ),
+        ("cross-origin-opener-policy", "same-origin"),
+        ("cross-origin-resource-policy", "same-origin"),
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
         (
@@ -254,18 +271,21 @@ async fn report(
     h: HeaderMap,
     body: Bytes,
 ) -> Result<StatusCode> {
-    let token = h
-        .get(header::AUTHORIZATION)
+    let mut credentials = h.get_all(header::AUTHORIZATION).iter();
+    let token = credentials
+        .next()
+        .filter(|_| credentials.next().is_none())
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
-        .filter(|s| s.len() == 64)
+        .filter(|s| auth::is_key(s))
         .ok_or(Error::Unauthorized)?;
     if h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) != Some("application/msgpack") {
         return Err(Error::Bad);
     }
     let key = auth::hash(token);
     let sample = rmp_serde::from_slice(&body).map_err(|_| Error::Bad)?;
-    let ms = Utc::now().timestamp_millis();
+    let ms = i64::try_from(OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
+        .map_err(|_| Error::Server)?;
     let source = if s.trust_proxy && peer.ip().is_loopback() {
         let mut values = h.get_all("x-real-ip").iter();
         values

@@ -1,6 +1,6 @@
 //! Calendar windows and display projections; all boundaries are midnight UTC.
 use crate::cycle;
-use chrono::NaiveDate;
+use time::{Date, Month};
 
 pub const DAY: i64 = 86_400;
 
@@ -10,15 +10,15 @@ pub fn midnight(t: i64) -> i64 {
 
 /// `period` uses the same zero-based month index as `cycle`.
 pub fn boundary(period: i32, reset_day: u32) -> i64 {
-    NaiveDate::from_ymd_opt(
+    Date::from_calendar_date(
         period.div_euclid(12),
-        period.rem_euclid(12) as u32 + 1,
-        reset_day,
+        Month::try_from(period.rem_euclid(12) as u8 + 1).expect("month in 1..=12"),
+        reset_day.try_into().expect("validated day"),
     )
-    .and_then(|d| d.and_hms_opt(0, 0, 0))
     .expect("validated day 1..=28 and supported date")
-    .and_utc()
-    .timestamp()
+    .midnight()
+    .assume_utc()
+    .unix_timestamp()
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

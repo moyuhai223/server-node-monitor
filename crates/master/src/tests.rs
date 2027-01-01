@@ -216,6 +216,40 @@ async fn actual_http_report_and_public_snapshot() {
             .unwrap();
         assert_eq!(res.status().as_u16(), code);
     }
+    let duplicate = client
+        .post(&url)
+        .header("content-type", "application/msgpack")
+        .header("authorization", format!("Bearer {key}"))
+        .header("authorization", format!("Bearer {key}"))
+        .body(payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(duplicate.status().as_u16(), 401);
+    for (site, expected) in [
+        ("cross-site", 403),
+        ("same-site", 403),
+        ("same-origin", 401),
+    ] {
+        let res = client
+            .post(format!("{base}/login"))
+            .header("sec-fetch-site", site)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body("secret=invalid")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), expected);
+        assert_eq!(res.headers()["cache-control"], "no-store");
+        assert_eq!(res.headers()["cross-origin-opener-policy"], "same-origin");
+        assert_eq!(res.headers()["cross-origin-resource-policy"], "same-origin");
+        assert!(
+            res.headers()["permissions-policy"]
+                .to_str()
+                .unwrap()
+                .contains("geolocation=()")
+        );
+    }
     let too_big = client
         .post(&url)
         .bearer_auth(&key)
@@ -567,9 +601,9 @@ mod policy_tests {
         let (db, mut c) = fixture();
         let t = now();
         c.quota_gib = 1;
-        c.expires = chrono::DateTime::from_timestamp(t + 10 * 86400, 0)
+        c.expires = time::OffsetDateTime::from_unix_timestamp(t + 10 * 86400)
             .unwrap()
-            .format("%Y-%m-%d")
+            .date()
             .to_string();
         store::edit(&db, 1, &c).unwrap();
         let mut n = store::nodes(&db, t).unwrap().remove(0);

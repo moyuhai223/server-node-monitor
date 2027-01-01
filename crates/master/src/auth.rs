@@ -8,6 +8,9 @@ pub fn generate() -> String {
     let bytes = rand::random::<[u8; 32]>();
     bytes.iter().map(|v| format!("{v:02x}")).collect()
 }
+pub fn is_key(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
 pub fn hash(key: &str) -> [u8; 32] {
     Sha256::digest(key.as_bytes()).into()
 }
@@ -49,7 +52,7 @@ impl Sessions {
     ) -> Result<()> {
         let mut s = self.inner.lock().map_err(|_| Error::Server)?;
         Self::verify(&mut s, current, now())?;
-        if next.len() != 64 || !next.bytes().all(|b| b.is_ascii_hexdigit()) || next == current {
+        if !is_key(next) || next == current {
             return Err(Error::Bad);
         }
         let digest = hash(next);
@@ -72,15 +75,20 @@ impl Sessions {
         Ok(token)
     }
     fn session(headers: &HeaderMap) -> Result<[u8; 32]> {
-        let token = headers
-            .get("cookie")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| {
-                s.split(';')
-                    .find_map(|part| part.trim().strip_prefix("lm_session="))
-            })
-            .ok_or(Error::Unauthorized)?;
-        Ok(hash(token))
+        // HTTP/2 clients may split Cookie fields. Never pick the first of two credentials.
+        let mut token = None;
+        for value in headers.get_all("cookie") {
+            let cookies = value.to_str().map_err(|_| Error::Unauthorized)?;
+            for part in cookies.split(';') {
+                if let Some(value) = part.trim().strip_prefix("lm_session=") {
+                    if token.is_some() || !is_key(value) {
+                        return Err(Error::Unauthorized);
+                    }
+                    token = Some(value);
+                }
+            }
+        }
+        token.map(hash).ok_or(Error::Unauthorized)
     }
     pub fn require(&self, h: &HeaderMap) -> Result<String> {
         let key = Self::session(h)?;
@@ -125,6 +133,20 @@ mod tests {
         assert!(a.require(&h).is_err());
     }
 
+    #[test]
+    fn split_cookie_fields_are_allowed_but_duplicate_sessions_are_not() {
+        let sessions = Sessions::new(hash("test"));
+        let key = sessions.login("test").unwrap();
+        let cookie = format!("lm_session={key}");
+        let mut h = HeaderMap::new();
+        h.append("cookie", "theme=dark".parse().unwrap());
+        h.append("cookie", cookie.parse().unwrap());
+        assert!(sessions.require(&h).is_ok());
+        h.append("cookie", cookie.parse().unwrap());
+        assert!(sessions.require(&h).is_err());
+        h.insert("cookie", format!("{cookie}; {cookie}").parse().unwrap());
+        assert!(sessions.require(&h).is_err());
+    }
     #[test]
     fn rotation_fails_closed_and_revokes_every_session() {
         let old = generate();

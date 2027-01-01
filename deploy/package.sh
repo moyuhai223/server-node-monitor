@@ -20,21 +20,24 @@ for app in lightning-master lightning-agent; do
     }
     cp "$exe" deploy/systemd/"$app.service" "$stage/$name/"
 done
-cp deploy/install.sh LICENSE README.md docs/linux.md "$stage/$name/"
+mkdir "$stage/$name/docs" "$stage/$name/deploy"
+cp deploy/install.sh LICENSE README.md README.en.md CHANGELOG.md "$stage/$name/"
+cp docs/linux.md docs/architecture.md docs/security.md "$stage/$name/docs/"
+cp deploy/Caddyfile deploy/nginx.conf "$stage/$name/deploy/"
 printf '%s\n' "$1" > "$stage/$name/ARCH"
 printf '%s\n' "$version" > "$stage/$name/VERSION"
 (
     cd "$stage/$name"
     LC_ALL=C; export LC_ALL
-    sha256sum ARCH VERSION LICENSE README.md linux.md install.sh lightning-* > checksums.tmp
+    sha256sum ARCH VERSION LICENSE README.md README.en.md CHANGELOG.md docs/*.md deploy/* install.sh lightning-* > checksums.tmp
     sed 's/ [*]/  /' checksums.tmp > SHA256SUMS
 )
 (
     cd "$stage"
     # A constant mtime and normalized file owners make repacking reproducible.
     set -- --format=ustar --mtime=@0 --owner=0 --group=0 --numeric-owner
-    tar "$@" --mode=0755 --no-recursion -cf bundle.tar "$name" "$name/install.sh" "$name/lightning-master" "$name/lightning-agent"
-    tar "$@" --mode=0644 -rf bundle.tar "$name/ARCH" "$name/VERSION" "$name/LICENSE" "$name/README.md" "$name/linux.md" "$name/SHA256SUMS" "$name/"*.service
+    tar "$@" --mode=0755 --no-recursion -cf bundle.tar "$name" "$name/docs" "$name/deploy" "$name/install.sh" "$name/lightning-master" "$name/lightning-agent"
+    tar "$@" --mode=0644 -rf bundle.tar "$name/ARCH" "$name/VERSION" "$name/LICENSE" "$name/README.md" "$name/README.en.md" "$name/CHANGELOG.md" "$name/docs/"*.md "$name/deploy/"* "$name/SHA256SUMS" "$name/"*.service
     gzip -n -9 bundle.tar
     mv bundle.tar.gz "$out/$name.tar.gz"
 )

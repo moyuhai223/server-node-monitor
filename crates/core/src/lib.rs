@@ -3,8 +3,8 @@ pub mod analytics;
 pub mod notifications;
 pub mod quality;
 pub mod system;
-use chrono::{DateTime, Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
+use time::{Date, OffsetDateTime, macros::format_description};
 
 pub const PROTOCOL: u8 = 2;
 pub const REPORT_PATH: &str = "/api/v2/report";
@@ -116,8 +116,8 @@ pub fn counters(old: &Report, new: &Report) -> (u64, u64) {
 }
 /// Billing boundaries are UTC, reset days are restricted to 1..=28.
 pub fn cycle(now: i64, day: u32) -> i32 {
-    let d = DateTime::from_timestamp(now, 0).unwrap_or_default();
-    d.year() * 12 + d.month0() as i32 - i32::from(d.day() < day)
+    let d = OffsetDateTime::from_unix_timestamp(now).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    d.year() * 12 + d.month() as i32 - 1 - i32::from(u32::from(d.day()) < day)
 }
 /// Only approximate locations cross the public projection boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -206,11 +206,11 @@ impl Config {
     }
     pub fn expiry(&self) -> Option<i64> {
         Some(
-            NaiveDate::parse_from_str(&self.expires, "%Y-%m-%d")
+            Date::parse(&self.expires, format_description!("[year]-[month]-[day]"))
                 .ok()?
-                .and_hms_opt(0, 0, 0)?
-                .and_utc()
-                .timestamp(),
+                .midnight()
+                .assume_utc()
+                .unix_timestamp(),
         )
     }
 }
@@ -313,6 +313,18 @@ mod tests {
             (0., f64::INFINITY),
         ] {
             assert!(Coordinates::approximate(a, b).is_none());
+        }
+    }
+    #[test]
+    fn expiry_is_midnight_utc_and_observes_leap_years() {
+        let mut c = Config {
+            expires: "2024-02-29".into(),
+            ..Default::default()
+        };
+        assert_eq!(c.expiry(), Some(1_709_164_800));
+        for bad in ["2023-02-29", "2024-13-01", "2024-02-29T12:00", "2024-2-9"] {
+            c.expires = bad.into();
+            assert_eq!(c.expiry(), None);
         }
     }
     #[test]

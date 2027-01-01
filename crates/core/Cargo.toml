@@ -10,5 +10,5 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-chrono.workspace = true
 serde.workspace = true
+time.workspace = true

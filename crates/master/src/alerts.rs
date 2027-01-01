@@ -46,6 +46,7 @@ impl Channels {
             _ => anyhow::bail!("configure both LM_TG_TOKEN and LM_TG_CHAT"),
         };
         let client = Client::builder()
+            .no_proxy()
             .timeout(Duration::from_secs(6))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;

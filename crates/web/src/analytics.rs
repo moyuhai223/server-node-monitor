@@ -1,17 +1,12 @@
+use crate::fmt;
 use crate::{date, layout, size};
-use chrono::DateTime;
 use lm_core::{
     Point,
     analytics::{Analysis, Availability, DAY, Forecast, Time, Traffic, midnight},
 };
 use maud::{Markup, html};
+use time::macros::format_description;
 
-fn fmt(t: i64, pattern: &str) -> String {
-    DateTime::from_timestamp(t, 0)
-        .unwrap_or_default()
-        .format(pattern)
-        .to_string()
-}
 fn duration(s: i64) -> String {
     if s < 60 {
         format!("{s} 秒")
@@ -60,13 +55,13 @@ pub(super) fn uptime(data: &Availability) -> Markup {
             }
             div.day-strip aria-label="每日可用性，从左到右由远到近" {
                 @for (i,&time) in data.days.iter().enumerate() {
-                    @let day=fmt(today-(29-i as i64)*DAY,"%m-%d");
+                    @let day=fmt(today-(29-i as i64)*DAY,format_description!("[month]-[day]"));
                     @let (state,label)=status(time);
                     span data-health=(state) title=(format!("{day} · {label} · 在线率 {} · 离线 {} · 维护 {}", pct(time),duration(time.offline),duration(time.maintenance))) {}
                 }
             }
             div.line.strip-labels {
-                small {(fmt(today-29*DAY,"%m-%d"))}
+                small {(fmt(today-29*DAY,format_description!("[month]-[day]")))}
                 div.health-key { @for (state,label) in [("up","在线"),("down","有离线"),("pause","有维护"),("unknown","无观测")] {small {i data-health=(state) {} (label)}} }
                 small {"今天"}
             }
@@ -75,7 +70,7 @@ pub(super) fn uptime(data: &Availability) -> Markup {
                 p {"在线率 = 在线时长 ÷（在线 + 离线时长），不含维护和无观测时段。超过 30 秒未收到心跳判为离线。仅统计窗口内新发生的离线，跨日不重复计次。"}
                 div.table-scroll {table {thead {tr {@for label in ["日期","在线率","离线时长","离线次数","维护时长"] {th {(label)}}}}
                     tbody {@for (i,&time) in data.days.iter().rev().enumerate() {
-                        tr {td {(fmt(today-i as i64*DAY,"%m-%d"))} td {(pct(time))}
+                        tr {td {(fmt(today-i as i64*DAY,format_description!("[month]-[day]")))} td {(pct(time))}
                             @if time==Time::default() {td colspan="3" {"无观测"}}
                             @else {td {(duration(time.offline))} td {(time.outages)} td {(duration(time.maintenance))}}
                         }
@@ -94,12 +89,12 @@ fn bill(data: &Analysis) -> Markup {
         Forecast::Exhausted => "额度已用完".into(),
         Forecast::Insufficient => "数据不足".into(),
         Forecast::WithinBudget => "本期预计够用".into(),
-        Forecast::Until(t) => fmt(t, "%m-%d %H:%M"),
+        Forecast::Until(t) => fmt(t, format_description!("[month]-[day] [hour]:[minute]")),
     };
     html! {
         section.panel.bill {
             div.line { h2 {(node.name)} a href=(format!("/admin/node/{}",node.id)) {"查看节点 →"} }
-            small {"本期 " (fmt(b.start,"%Y-%m-%d")) " 至 " (fmt(b.end-1,"%Y-%m-%d")) " · 每月 " (fmt(b.start,"%d")) " 日重置"}
+            small {"本期 " (fmt(b.start,format_description!("[year]-[month]-[day]"))) " 至 " (fmt(b.end-1,format_description!("[year]-[month]-[day]"))) " · 每月 " (fmt(b.start,format_description!("[day]"))) " 日重置"}
             div.bill-values {
                 div {small {"本期已用"} strong {(size(b.used))}}
                 div {small {"剩余流量"} strong {@if b.limit==0 {"不限"} @else {(size(b.limit.saturating_sub(b.used)))}}}
@@ -133,7 +128,11 @@ fn ranking(data: &Analysis) -> Markup {
 }
 
 fn volume(rows: &[(i64, Traffic)], monthly: bool) -> Markup {
-    let pattern = if monthly { "%Y-%m" } else { "%m-%d" };
+    let pattern = if monthly {
+        format_description!("[year]-[month]")
+    } else {
+        format_description!("[month]-[day]")
+    };
     let mut sum = Traffic::default();
     for (_, v) in rows {
         sum.add_sample(*v);

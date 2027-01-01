@@ -10,6 +10,6 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
-chrono.workspace = true
 lm-core.workspace = true
 maud.workspace = true
+time.workspace = true

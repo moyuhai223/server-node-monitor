@@ -1,0 +1,10 @@
+# 更新日志 / Changelog
+
+## 2.0.0-beta.1 — 本地候选版 / Test candidate
+
+- **依赖 / Dependencies** — 升级 SQLite 绑定，UTC 日期迁移到 `time`，最低 Rust 版本为 1.89。Updated bundled SQLite via `rusqlite`, replaced `chrono` and raised the Rust minimum to 1.89.
+- **安全 / Security** — 拒绝歧义会话及重复上报认证头，增加浏览器同源写入检查和权限策略。Reject ambiguous credentials, check Fetch Metadata on POST, restrict browser capabilities and keep notification delivery independent of environment proxies.
+- **部署 / Deployment** — 新增 Linux 主控与探针安装向导、保留数据卸载与重装，附 Nginx、Caddy 模板。Added guided Linux setup, non-destructive uninstall, reinstall and TLS proxy examples.
+- **构建 / Packaging** — Linux amd64、arm64 及 Windows x64 产物附 SHA-256；CI 仅生成构建产物，不发布。Checksummed archives for both Linux architectures and Windows x64; CI does not publish releases.
+
+不兼容 1.x；升级前单独备份密钥、配置、数据库与最新 `.admin` 文件。No 1.x migration. Back up credentials, configuration, database and the latest `.admin` verifier separately.

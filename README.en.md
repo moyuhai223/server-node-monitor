@@ -1,0 +1,58 @@
+# Lightning Monitor · 2.0.0-beta.1
+
+[简体中文](README.md) · [Changelog](CHANGELOG.md) · [Linux](docs/linux.md) · [Security checklist](docs/security.md)
+
+Lightning Monitor has two native Rust programs: a single-instance **Master** with SQLite and a server-rendered dashboard, and a read-only **Agent** that sends MessagePack samples. This is a test build. Start with a new directory and new keys. Do not use 1.x databases, agents or installers. The administrative interface is primarily in Chinese.
+
+## Local evaluation
+
+Use an unpacked binary bundle, or build from source using stable Rust, a linker and a C compiler for the bundled SQLite library. From the workspace root run `cargo build --release --workspace --locked`, then enter `target/release`. No frontend build is required.
+
+On Linux, in a private directory:
+
+```sh
+umask 077
+[ -f master.key ] || ./lightning-master keygen > master.key
+LM_ADMIN_FILE=master.key LM_LOCAL_HTTP=1 ./lightning-master
+```
+
+On Windows, restrict the directory to your account and run PowerShell:
+
+```powershell
+if (!(Test-Path -LiteralPath .\master.key)) {
+    .\lightning-master.exe keygen | Set-Content -Encoding ascii .\master.key
+}
+$env:LM_ADMIN_FILE = (Resolve-Path .\master.key).Path
+$env:LM_LOCAL_HTTP = '1'
+.\lightning-master.exe
+```
+
+Open `http://127.0.0.1:5080/admin` locally. Sign in with the contents of `master.key`. Add a node, check its visibility and save its **one-time node key** to `agent.key` without a BOM. Never send the administrator key to an agent. In another terminal, from the same directory:
+
+```sh
+LM_SERVER=http://127.0.0.1:5080 LM_KEY_FILE=agent.key ./lightning-agent --once
+```
+
+```powershell
+$env:LM_SERVER = 'http://127.0.0.1:5080'
+$env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
+.\lightning-agent.exe --once
+```
+
+Remove `--once` for continuous reporting. Confirm that the node is online in the console. Public nodes appear on `/`, in `/api/v2/nodes` and in the `/events` stream. Review public names, regions, route labels and approximate locations before enabling visibility.
+
+## Native Linux deployment
+
+Select `linux-amd64` or `linux-arm64`. Verify the archive against a digest from a trusted channel before extraction. Run `./install.sh verify` inside the extracted package, then `sudo ./install.sh setup` on each host. Choose `master` for a loopback port (default 5080) or `agent` for an HTTPS origin and a hidden node-key prompt. The installer needs systemd, `useradd` and coreutils. It does not install a proxy or change firewall rules.
+
+Use a dedicated HTTPS origin with the [Nginx](deploy/nginx.conf) or [Caddy](deploy/Caddyfile) template. Replace the hostname, port and certificate paths as appropriate. Validate the configuration before reload. Keep `LM_LOCAL_HTTP` unset outside isolated local tests. Do not buffer `/events` or cache responses. Only enable `LM_TRUST_PROXY=1` behind a trusted local proxy that replaces `X-Real-IP`. Check `/healthz`, `/api/v2/version`, a live heartbeat and the SSE stream.
+
+- Keys: `/etc/lightning/{master,agent}.key`. Store per-role settings in root-owned `/etc/lightning/{master,agent}.env` with mode `0600`. Use separate hosts or service accounts. `LM_INTERVAL` accepts 1–15 seconds. `LM_INTERFACE` selects the accounting interface. Only configure authorized targets locally.
+- Back up configuration, keys and the database separately. Run `lightning-master backup NEW_PATH` with the correct `LM_DB` as the service account. Stop the service before switching to a fresh database restored with `LM_DB=NEW_PATH lightning-master restore SNAPSHOT`. After admin rotation, always copy the **latest** `<LM_DB>.admin` verifier alongside the restored database under its new name before startup. It is not in the snapshot. Never restore an older verifier.
+- From a verified bundle, `sudo ./install.sh upgrade master` replaces the binary only; `rollback master` restores the previous binary, not the database. Require compatible schemas and unchanged units. `uninstall master` retains the account, configuration, keys, verifier, database and snapshots. Review retained files before `reinstall master`. Replace `master` with `agent` for the agent. Revoke decommissioned node keys in the console.
+
+## Development
+
+Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked` and `cargo audit --deny warnings` (requires cargo-audit). The native workflow builds test artifacts, not a public release. Windows packaging uses Python 3.11+ and `python deploy/package-windows.py target/release dist`.
+
+[MIT license](LICENSE)

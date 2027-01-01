@@ -4,10 +4,10 @@ use lm_core::notifications::{Center, ChannelView, Incident, PolicyView};
 use maud::{Markup, html};
 
 fn date(t: i64) -> String {
-    chrono::DateTime::from_timestamp(t, 0)
-        .unwrap_or_default()
-        .format("%m-%d %H:%M:%S UTC")
-        .to_string()
+    super::fmt(
+        t,
+        time::macros::format_description!("[month]-[day] [hour]:[minute]:[second] UTC"),
+    )
 }
 
 #[derive(Clone, Copy, PartialEq)]

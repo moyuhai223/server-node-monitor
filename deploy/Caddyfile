@@ -1,0 +1,9 @@
+# Replace the hostname and the local port. Use a dedicated origin.
+monitor.example.com {
+	request_body {
+		max_size 32768
+	}
+	reverse_proxy 127.0.0.1:5080 {
+		header_up X-Real-IP {remote_host}
+	}
+}

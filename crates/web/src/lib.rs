@@ -1,7 +1,7 @@
 //! Server-rendered, escaped views. Only static, bundled SVG assets are raw HTML.
-use chrono::DateTime;
 use lm_core::{Point, PublicNode};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
+use time::{OffsetDateTime, format_description::BorrowedFormatItem, macros::format_description};
 mod admin;
 mod analytics;
 pub use analytics::analytics_page;
@@ -25,14 +25,17 @@ fn size(bytes: u64) -> String {
     }
     String::new()
 }
+fn fmt(t: i64, pattern: &[BorrowedFormatItem<'_>]) -> String {
+    OffsetDateTime::from_unix_timestamp(t)
+        .ok()
+        .and_then(|d| d.format(pattern).ok())
+        .unwrap_or_else(|| "—".into())
+}
 fn date(t: i64) -> String {
     if t == 0 {
         return "尚未上报".into();
     }
-    DateTime::from_timestamp(t, 0)
-        .unwrap_or_default()
-        .format("%m-%d %H:%M UTC")
-        .to_string()
+    fmt(t, format_description!("[month]-[day] [hour]:[minute] UTC"))
 }
 fn icon(name: &str) -> Markup {
     html! {svg.icon viewBox="0 0 24 24" aria-hidden="true" { use href=(format!("#i-{name}")) {} }}
@@ -193,10 +196,10 @@ fn overview(nodes: &[PublicNode], now: i64) -> Markup {
     let (rx, tx) = active.fold((0u64, 0u64), |(r, t), n| {
         (r.saturating_add(n.down), t.saturating_add(n.up))
     });
-    let time = DateTime::from_timestamp(now, 0).unwrap_or_default();
+    let time = fmt(now, format_description!("[hour]:[minute]:[second] UTC"));
     html! {
         div #summary {
-            div.heading {h1 {"节点概览"} span #status { (time.format("%H:%M:%S UTC")) }}
+            div.heading {h1 {"节点概览"} span #status { (time) }}
             div.numbers {
                 @for (k,t,v) in [("online","在线",up),("offline","离线",nodes.len()-up-wait),("maintenance","维护",wait)] {
                     div.count {span data-kind=(k) {(t)} strong {(v)}}

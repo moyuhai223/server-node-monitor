@@ -9,6 +9,9 @@ trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$bundle" -C "$work"
 cd "$work"/lightning-monitor-*-linux-*
 ./install.sh verify
+for file in README.en.md CHANGELOG.md docs/security.md deploy/nginx.conf deploy/Caddyfile; do
+    test -s "$file"
+done
 ./lightning-agent --sample | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["ram"]>0 and s["cores"]>0'
 if command -v systemd-analyze >/dev/null; then
     mkdir "$work/units"

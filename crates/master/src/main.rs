@@ -17,12 +17,12 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use std::{
     env,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
+use time::OffsetDateTime;
 
 #[derive(Debug)]
 enum Error {
@@ -59,7 +59,7 @@ impl IntoResponse for Error {
     }
 }
 fn now() -> i64 {
-    Utc::now().timestamp()
+    OffsetDateTime::now_utc().unix_timestamp()
 }
 fn admin_secret() -> anyhow::Result<String> {
     let raw = match env::var("LM_ADMIN_FILE") {
@@ -70,7 +70,7 @@ fn admin_secret() -> anyhow::Result<String> {
     };
     let key = raw.trim();
     ensure!(
-        key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+        auth::is_key(key),
         "invalid key: use lightning-master keygen"
     );
     Ok(key.to_owned())
@@ -106,7 +106,7 @@ fn copy_verified(src: &Path, dest: &Path) -> anyhow::Result<()> {
     drop(opts.open(dest)?);
     // Only clean up after create_new succeeded. Never remove a pre-existing file.
     let result = (|| -> anyhow::Result<()> {
-        db.backup("main", dest, None)?;
+        db.backup("main", dest, rusqlite::backup::NO_PROGRESS)?;
         check_db(dest)?;
         Ok(())
     })();

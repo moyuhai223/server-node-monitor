@@ -1,8 +1,8 @@
 use super::{badge, date, icon, identity, layout, meter, no_matches, size, state, toolbar};
-use chrono::Utc;
 use lm_core::{Config, Event, Node, Placement, percent};
 use maud::{Markup, html};
 use std::collections::BTreeMap;
+use time::OffsetDateTime;
 
 pub(super) fn csrf(token: &str) -> Markup {
     html! { input type="hidden" name="csrf" value=(token); }
@@ -175,7 +175,7 @@ pub fn admin(
     token: &str,
     geo_ready: bool,
 ) -> String {
-    let now = Utc::now().timestamp();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
     let mut cost = BTreeMap::<&str, u64>::new();
     for n in nodes {
         *cost.entry(&n.config.currency).or_default() += n.config.monthly_cents;
