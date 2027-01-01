@@ -2,6 +2,7 @@
 /data/
 *.db*
 *.sqlite*
+*.mmdb
 .env*
 *.key
 *.secret

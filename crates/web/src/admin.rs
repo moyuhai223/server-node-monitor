@@ -1,6 +1,6 @@
 use super::{badge, date, icon, identity, layout, meter, no_matches, size, state, toolbar};
 use chrono::Utc;
-use lm_core::{Config, Event, Node, percent};
+use lm_core::{Config, Event, Node, Placement, percent};
 use maud::{Markup, html};
 use std::collections::BTreeMap;
 
@@ -47,6 +47,25 @@ fn input(name: &str, label: &str, value: impl std::fmt::Display, kind: &str) -> 
     html! {label {(label) input name=(name) type=(kind) value=(value) min=[min] max=[max] required[min.is_some() || name=="currency"];}}
 }
 
+fn location_fields(mode: Placement) -> Markup {
+    let coords = match mode {
+        Placement::Manual(c) => Some(c),
+        _ => None,
+    };
+    html! {fieldset.fields.position {
+        legend {"地图位置"}
+        label {"展示方式"
+            select name="map_mode" {
+                option value="hidden" selected[mode == Placement::Hidden] {"不在地图展示"}
+                option value="auto" selected[mode == Placement::Auto] {"离线 GeoIP"}
+                option value="manual" selected[coords.is_some()] {"手动指定"}
+            }
+        }
+        label.coord {"纬度（北正南负）" input type="number" name="latitude" min="-90" max="90" step="any" value=[coords.map(|p|p.latitude)] placeholder="35.7";}
+        label.coord {"经度（东正西负）" input type="number" name="longitude" min="-180" max="180" step="any" value=[coords.map(|p|p.longitude)] placeholder="139.7";}
+        small {"仅公开节点可上图。坐标取近似值（0.1°），请勿填写精确地址。离线定位仅在公开地区留空时自动补充地名。"}
+    }}
+}
 fn form(c: &Config, id: i64, token: &str) -> Markup {
     html! {
         form method="post" action="/admin/save" {
@@ -58,6 +77,7 @@ fn form(c: &Config, id: i64, token: &str) -> Markup {
                 (input("remark","私密备注",&c.remark,"text"))
                 (input("vendor","供应商",&c.vendor,"text"))
             }
+            (location_fields(c.placement))
             fieldset.fields {
                 legend {"费用与提醒"}
                 (input("monthly_cents","每月费用（分）",c.monthly_cents,"number"))
@@ -132,13 +152,28 @@ fn asset(n: &Node, token: &str, now: i64) -> Markup {
                         @for disk in &r.disks {p {(disk.mount) "　" (size(disk.used)) " / " (size(disk.total))}}
                     }
                 }
+                p {
+                    "地图："
+                    @if !c.public {"私有节点，不公开位置"}
+                    @else if let Some(pos) = n.view.location {
+                        @if c.placement == Placement::Auto {"离线 GeoIP"} @else {"手动指定"}
+                        (format!(" · 纬度 {:.1}° · 经度 {:.1}°",pos.latitude,pos.longitude))
+                    } @else if c.placement == Placement::Auto {"未定位，请检查数据库、可信代理及最新上报地址，或手动指定"}
+                    @else {"未展示"}
+                }
                 (controls(n,token))
             }
         }
     }
 }
 
-pub fn admin(brand: &str, nodes: &[Node], events: &[Event], token: &str) -> String {
+pub fn admin(
+    brand: &str,
+    nodes: &[Node],
+    events: &[Event],
+    token: &str,
+    geo_ready: bool,
+) -> String {
     let now = Utc::now().timestamp();
     let mut cost = BTreeMap::<&str, u64>::new();
     for n in nodes {
@@ -166,6 +201,7 @@ pub fn admin(brand: &str, nodes: &[Node], events: &[Event], token: &str) -> Stri
         section.inventory {
             h2 {"节点管理"}
             details.create {summary {"＋ 添加节点"} div.panel {(form(&Config::default(),0,token))}}
+            div.geo-note { (icon("pin")) @if geo_ready {"离线 GeoIP 已配置"} @else {"离线 GeoIP 未启用，可手动指定地图位置"} }
             (toolbar(true))
             div.panel.assets {
                 @if nodes.is_empty() {div.empty {h3 {"还没有节点"} p {"添加节点后，为探针保存专属密钥。"}}}

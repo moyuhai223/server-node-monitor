@@ -289,3 +289,47 @@ code,pre {display:block;white-space:pre-wrap;word-break:break-all;font:13px/1.65
   .inventory .filters button {padding-inline:4px}
   .narrow {margin:4vh auto;padding:24px}
 }
+
+/* Static, local land geometry; only public markers and place names are live. */
+#atlas {margin-top:20px;overflow:hidden}
+#atlas summary {display:flex;align-items:center;gap:9px;list-style:none;padding:16px 22px;font-size:16px;font-weight:650}
+#atlas summary::-webkit-details-marker {display:none}
+#atlas summary>.icon,.geo-note .icon {color:var(--accent)}
+#geo-count {border-radius:99px;padding:3px 10px;color:var(--accent);background:var(--soft);font-weight:550}
+.fold {margin-left:auto;color:var(--muted);font-size:12px;font-weight:500}
+.fold:before {content:'展开';margin-right:5px}
+#atlas[open] .fold:before {content:'收起'}
+#atlas[open] .fold .icon {transform:rotate(180deg)}
+#geo-data {display:grid;grid-template-columns:minmax(0,1fr) minmax(260px,29%);border-top:1px solid var(--rule)}
+.ocean {display:grid;align-items:center;background-color:light-dark(#f6faff,#101b2d);background-image:radial-gradient(light-dark(#dce7fa,#21324a) .8px,transparent .9px);background-size:13px 13px}
+.world {display:block;width:100%;height:auto}
+.land {fill:light-dark(#ccdcf5,#2d4366);stroke:light-dark(#afc9ef,#415c86);stroke-width:2;stroke-linejoin:round}
+.pin {fill:light-dark(#00a784,#2ce4bb);cursor:pointer}
+.pin[data-kind=offline] {fill:var(--bad)}
+.pin[data-kind=maintenance] {fill:light-dark(#eb8c15,#ffb64b)}
+.halo {opacity:.22}
+.dot {stroke:var(--surface);stroke-width:8}
+.pin:is(.highlight,:focus-visible,:hover) .halo {opacity:.36;stroke:var(--accent);stroke-width:9}
+.pin:is(.highlight,:focus-visible,:hover) .dot {stroke-width:13}
+.places {height:0;min-height:100%;overflow-y:auto;scrollbar-width:thin;border-left:1px solid var(--rule)}
+.place {display:flex;gap:10px;align-items:center;justify-content:space-between;color:var(--ink);padding:12px 20px}
+.place+.place {border-top:1px solid var(--rule)}
+.place:is(.highlight,:hover,:focus-visible) {background:var(--soft);color:var(--accent);outline-offset:-3px}
+.place .tag {align-self:center}
+.place div {min-width:0}
+.place b,.place small {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#geo-empty {padding:12px 20px;font-size:13px}
+.geo-note {color:var(--muted);font-size:12px;margin-top:8px;display:flex;align-items:center;gap:5px}
+.geo-note .icon {width:15px}
+.position select {display:block;color:var(--ink);font:inherit;background:var(--surface);width:100%;min-height:40px;border:1px solid var(--rule);border-radius:9px;margin-top:5px;padding:8px}
+.position small {grid-column:1/-1}
+.position label {min-width:0}
+@media(max-width:850px) {
+  #geo-data {grid-template-columns:minmax(0,1fr)}
+  .places {height:auto;min-height:0;max-height:167px;border-left:none;border-top:1px solid var(--rule)}
+  .place {padding:8px 16px}
+  .place div {display:flex;flex-direction:column;font-size:13px}
+  #atlas summary {padding:14px 16px}
+  .dot {r:32px;stroke-width:10}
+  .halo {r:52px}
+}

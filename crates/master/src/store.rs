@@ -169,6 +169,7 @@ pub fn nodes(db: &Connection, t: i64) -> Result<Vec<Node>> {
         let empty = Report::default();
         let r = report.as_ref().unwrap_or(&empty);
         let view = PublicNode {
+            location: None,
             id: row.get(0)?,
             name: c.name.clone(),
             region: c.region.clone(),
@@ -200,11 +201,14 @@ pub fn nodes(db: &Connection, t: i64) -> Result<Vec<Node>> {
     }
     Ok(all)
 }
-pub fn public(db: &Connection, t: i64) -> Result<Vec<PublicNode>> {
+pub fn public(db: &Connection, t: i64, locator: &crate::geo::Locator) -> Result<Vec<PublicNode>> {
     Ok(nodes(db, t)?
         .into_iter()
         .filter(|n| n.config.public)
-        .map(|n| n.view)
+        .map(|mut n| {
+            locator.apply(&mut n);
+            n.view
+        })
         .collect())
 }
 pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec<Point>> {

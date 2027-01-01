@@ -1,8 +1,9 @@
-//! Server-rendered, escaped views. Only the static, bundled SVG sprite is raw HTML.
+//! Server-rendered, escaped views. Only static, bundled SVG assets are raw HTML.
 use chrono::DateTime;
 use lm_core::{Point, PublicNode};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod admin;
+mod map;
 pub use admin::*;
 pub const CSS: &str = include_str!("style.css");
 pub const LIVE: &str = include_str!("live.js");
@@ -212,7 +213,7 @@ fn cards(nodes: &[PublicNode]) -> Markup {
 }
 /// Only dynamic fragments travel over SSE. The controls, focus and artwork stay local.
 pub fn grid(nodes: &[PublicNode], now: i64) -> Markup {
-    html! {(overview(nodes,now)) (cards(nodes))}
+    html! {(overview(nodes,now)) (map::data(nodes)) (cards(nodes))}
 }
 pub fn dashboard(brand: &str, nodes: &[PublicNode], now: i64) -> String {
     layout(
@@ -220,6 +221,7 @@ pub fn dashboard(brand: &str, nodes: &[PublicNode], now: i64) -> String {
         brand,
         html! {
             section.hero {(wave()) (overview(nodes,now))}
+            (map::panel(nodes))
             (toolbar(false)) (cards(nodes)) (no_matches())
         },
         false,
@@ -375,12 +377,13 @@ mod tests {
             created: 0,
             hot_since: None,
         };
-        let out = admin("test", &[n], &[], "token");
+        let out = admin("test", &[n], &[], "token", false);
         assert!(
             out.contains("data-due=\"true\"")
                 && out.contains("已到期")
                 && !out.contains("<script>bad")
         );
+        assert_eq!(out.matches("name=\"map_mode\"").count(), 2);
         assert_eq!(out.matches("name=\"csrf\"").count(), 5);
         assert_eq!(out.matches("name=\"confirm\" required").count(), 2);
     }

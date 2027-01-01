@@ -1,4 +1,4 @@
-use crate::{Error, Result, auth, brand, now, store};
+use crate::{Error, Result, auth, brand, geo::Locator, now, store};
 use axum::{
     Form, Json, Router,
     body::Bytes,
@@ -16,7 +16,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::Utc;
-use lm_core::{Config, MAX_REPORT, REPORT_PATH};
+use lm_core::{Config, Coordinates, MAX_REPORT, Placement, REPORT_PATH};
 use serde::Deserialize;
 use std::{convert::Infallible, time::Duration};
 use std::{net::SocketAddr, sync::Arc};
@@ -26,6 +26,7 @@ use tokio_stream::{StreamExt, wrappers::WatchStream};
 #[derive(Clone)]
 struct App {
     db: store::Store,
+    locator: Locator,
     sessions: Arc<auth::Sessions>,
     secure: bool,
     trust_proxy: bool,
@@ -39,16 +40,26 @@ impl App {
         )
     }
 }
-pub fn router(db: store::Store, admin: &str, secure: bool) -> Router {
+pub fn router(db: store::Store, locator: Locator, admin: &str, secure: bool) -> Router {
+    let trust_proxy = std::env::var("LM_TRUST_PROXY").as_deref() == Ok("1");
+    // The master only listens on loopback. Disabling proxy trust also disables
+    // resolution of previously stored forwarded addresses, not just new reports.
+    let locator = if trust_proxy {
+        locator
+    } else {
+        Locator::default()
+    };
     let (send, live) = watch::channel(String::new());
     let source = db.clone();
+    let cities = locator.clone();
     tokio::spawn(async move {
         loop {
             if send.is_closed() {
                 break;
             }
             if send.receiver_count() > 1 {
-                match source.call(|db| store::public(db, now())).await {
+                let geo = cities.clone();
+                match source.call(move |db| store::public(db, now(), &geo)).await {
                     Ok(items) => {
                         send.send_replace(lm_web::grid(&items, now()).into_string());
                     }
@@ -60,9 +71,10 @@ pub fn router(db: store::Store, admin: &str, secure: bool) -> Router {
     });
     let app = App {
         db,
+        locator,
         sessions: Arc::new(auth::Sessions::new(admin)),
         secure,
-        trust_proxy: std::env::var("LM_TRUST_PROXY").as_deref() == Ok("1"),
+        trust_proxy,
         live,
     };
     Router::new()
@@ -127,11 +139,16 @@ async fn protect(req: Request, next: Next) -> Response {
     response
 }
 async fn home(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
-    let nodes = s.db.call(|db| store::public(db, now())).await?;
+    let nodes =
+        s.db.call(move |db| store::public(db, now(), &s.locator))
+            .await?;
     Ok(Html(lm_web::dashboard(brand(&h), &nodes, now())))
 }
 async fn public(State(s): State<App>) -> Result<Json<Vec<lm_core::PublicNode>>> {
-    Ok(Json(s.db.call(|db| store::public(db, now())).await?))
+    Ok(Json(
+        s.db.call(move |db| store::public(db, now(), &s.locator))
+            .await?,
+    ))
 }
 async fn events(State(s): State<App>) -> Response {
     // Do not replay a frame cached before a visibility change to a new connection.
@@ -182,10 +199,11 @@ async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Re
     let (node, p) =
         s.db.call(move |db| {
             let p = store::history(db, id, days, private)?;
-            let n = store::nodes(db, now())?
+            let mut n = store::nodes(db, now())?
                 .into_iter()
                 .find(|n| n.view.id == id)
                 .ok_or(Error::Missing)?;
+            s.locator.apply(&mut n);
             Ok((n.view, p))
         })
         .await?;
@@ -210,7 +228,10 @@ async fn report(
     let sample = rmp_serde::from_slice(&body).map_err(|_| Error::Bad)?;
     let ms = Utc::now().timestamp_millis();
     let source = if s.trust_proxy && peer.ip().is_loopback() {
-        h.get("x-real-ip")
+        let mut values = h.get_all("x-real-ip").iter();
+        values
+            .next()
+            .filter(|_| values.next().is_none())
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<std::net::IpAddr>().ok())
             .unwrap_or(peer.ip())
@@ -251,10 +272,13 @@ async fn admin_page(State(s): State<App>, h: HeaderMap) -> Result<Response> {
     let Ok(csrf) = s.sessions.require(&h) else {
         return Ok(Redirect::to("/login").into_response());
     };
-    let (n, e) =
+    let (mut n, e) =
         s.db.call(|db| Ok((store::nodes(db, now())?, store::events(db)?)))
             .await?;
-    Ok(Html(lm_web::admin(brand(&h), &n, &e, &csrf)).into_response())
+    for node in &mut n {
+        s.locator.apply(node);
+    }
+    Ok(Html(lm_web::admin(brand(&h), &n, &e, &csrf, s.locator.ready())).into_response())
 }
 #[derive(Deserialize)]
 struct Save {
@@ -262,6 +286,12 @@ struct Save {
     id: i64,
     name: String,
     region: String,
+    #[serde(default)]
+    map_mode: String,
+    #[serde(default)]
+    latitude: String,
+    #[serde(default)]
+    longitude: String,
     remark: String,
     vendor: String,
     monthly_cents: u64,
@@ -276,7 +306,20 @@ struct Save {
 async fn save(State(s): State<App>, h: HeaderMap, Form(f): Form<Save>) -> Result<Response> {
     s.sessions.check(&h, &f.csrf)?;
     let id = f.id;
+    let placement = match f.map_mode.as_str() {
+        "" | "hidden" => Placement::Hidden,
+        "auto" => Placement::Auto,
+        "manual" => {
+            let number = |s: &str| s.trim().parse::<f64>().map_err(|_| Error::Bad);
+            Placement::Manual(
+                Coordinates::approximate(number(&f.latitude)?, number(&f.longitude)?)
+                    .ok_or(Error::Bad)?,
+            )
+        }
+        _ => return Err(Error::Bad),
+    };
     let c = Config {
+        placement,
         name: f.name.trim().into(),
         region: f.region,
         remark: f.remark,

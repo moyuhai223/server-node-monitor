@@ -48,7 +48,7 @@ fn reports_are_ordered_and_keys_rotate() {
     store::receive(&mut db, b"key", sample(2), String::new(), t + 2000).unwrap();
     let n = store::nodes(&db, t / 1000 + 2).unwrap().remove(0);
     assert_eq!((n.traffic, n.view.down, n.view.up), (110, 50, 5));
-    assert!(!store::public(&db, t / 1000 + 33).unwrap()[0].online);
+    assert!(!store::public(&db, t / 1000 + 33, &geo::Locator::default()).unwrap()[0].online);
     store::rotate(&db, 1, b"new").unwrap();
     assert!(store::receive(&mut db, b"key", sample(3), String::new(), t + 4000).is_err());
     store::receive(&mut db, b"new", sample(3), String::new(), t + 4000).unwrap();
@@ -58,12 +58,17 @@ fn reports_are_ordered_and_keys_rotate() {
 fn visibility_applies_to_history() {
     let (mut db, mut c) = fixture();
     store::receive(&mut db, b"key", sample(1), "192.0.2.6".into(), now() * 1000).unwrap();
-    let json = serde_json::to_string(&store::public(&db, now()).unwrap()).unwrap();
+    let json = serde_json::to_string(&store::public(&db, now(), &geo::Locator::default()).unwrap())
+        .unwrap();
     assert!(!json.contains("DO_NOT_EXPOSE"));
     assert!(!json.contains("192.0.2"));
     c.public = false;
     store::edit(&db, 1, &c).unwrap();
-    assert!(store::public(&db, now()).unwrap().is_empty());
+    assert!(
+        store::public(&db, now(), &geo::Locator::default())
+            .unwrap()
+            .is_empty()
+    );
     assert!(matches!(
         store::history(&db, 1, 1, false),
         Err(Error::Missing)
@@ -175,7 +180,7 @@ async fn actual_http_report_and_public_snapshot() {
     })
     .await
     .unwrap();
-    let app = http::router(db, &auth::generate(), true);
+    let app = http::router(db, geo::Locator::default(), &auth::generate(), true);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
@@ -237,4 +242,30 @@ fn refuses_foreign_database_without_altering_it() {
     assert!(store::Store::open(&path).is_err());
     assert_eq!(before, std::fs::read(&path).unwrap());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn location_is_explicit_coarse_and_revocable() {
+    use lm_core::{Coordinates, Placement};
+    let (db, mut c) = fixture();
+    let read = || store::public(&db, now(), &geo::Locator::default()).unwrap();
+    db.execute(
+        "UPDATE nodes SET config=json_remove(config,'$.placement')",
+        [],
+    )
+    .unwrap();
+    assert!(!serde_json::to_string(&read()).unwrap().contains("location"));
+    c.placement = Placement::Manual(Coordinates::approximate(34.6937, 135.5023).unwrap());
+    store::edit(&db, 1, &c).unwrap();
+    let pos = read()[0].location.unwrap();
+    assert_eq!((pos.latitude, pos.longitude), (34.7, 135.5));
+    c.public = false;
+    store::edit(&db, 1, &c).unwrap();
+    assert!(read().is_empty());
+    c.public = true;
+    for placement in [Placement::Auto, Placement::Hidden] {
+        c.placement = placement;
+        store::edit(&db, 1, &c).unwrap();
+        assert!(read()[0].location.is_none());
+    }
 }

@@ -103,8 +103,39 @@ pub fn cycle(now: i64, day: u32) -> i32 {
     let d = DateTime::from_timestamp(now, 0).unwrap_or_default();
     d.year() * 12 + d.month0() as i32 - i32::from(d.day() < day)
 }
+/// Only approximate locations cross the public projection boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Coordinates {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+impl Coordinates {
+    pub fn approximate(latitude: f64, longitude: f64) -> Option<Self> {
+        if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+            return None;
+        }
+        let round = |n: f64| (n * 10.).round() / 10.;
+        Some(Self {
+            latitude: round(latitude),
+            longitude: round(longitude),
+        })
+    }
+}
+
+/// No publication without explicit per-node consent, including on existing databases.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    #[default]
+    Hidden,
+    Auto,
+    Manual(Coordinates),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Config {
+    #[serde(default)]
+    pub placement: Placement,
     pub name: String,
     pub region: String,
     pub remark: String,
@@ -121,6 +152,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            placement: Placement::Hidden,
             name: String::new(),
             region: String::new(),
             remark: String::new(),
@@ -141,6 +173,12 @@ impl Config {
         !self.name.trim().is_empty()
             && self.name.len() <= 96
             && self.region.len() <= 48
+            && match self.placement {
+                Placement::Manual(c) => {
+                    Coordinates::approximate(c.latitude, c.longitude) == Some(c)
+                }
+                _ => true,
+            }
             && self.remark.len() <= 512
             && self.vendor.len() <= 100
             && self.monthly_cents <= 1_000_000_000
@@ -163,6 +201,8 @@ impl Config {
 /// Public fields are allowlisted; never serialize a private node into a public response.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct PublicNode {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<Coordinates>,
     pub id: i64,
     pub name: String,
     pub region: String,
@@ -259,6 +299,20 @@ mod tests {
         r.cpu_pct = 5.;
         r.ram_used = 10;
         assert!(!r.valid());
+    }
+    #[test]
+    fn coordinates_are_coarse_and_bounded() {
+        let pos = Coordinates::approximate(35.6762, -122.4194).unwrap();
+        assert_eq!((pos.latitude, pos.longitude), (35.7, -122.4));
+        assert!(Coordinates::approximate(-90., 180.).is_some());
+        for (a, b) in [
+            (90.01, 0.),
+            (0., -180.01),
+            (f64::NAN, 1.),
+            (0., f64::INFINITY),
+        ] {
+            assert!(Coordinates::approximate(a, b).is_none());
+        }
     }
     #[test]
     fn check_config() {

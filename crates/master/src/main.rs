@@ -1,6 +1,7 @@
 //! Native Lightning Monitor server. HTTP terminates on loopback; expose via a trusted TLS proxy.
 mod alerts;
 mod auth;
+mod geo;
 mod http;
 mod store;
 #[cfg(test)]
@@ -123,7 +124,7 @@ async fn main() -> anyhow::Result<()> {
         Some("restore") if args.len() == 2 => return backup(Path::new(&args[1]), &path),
         Some("--help") => {
             println!(
-                "lightning-master [keygen|backup NEW_PATH|restore SNAPSHOT|--version]\nLM_DB, LM_LISTEN, LM_ADMIN_FILE or LM_ADMIN_KEY; TLS reverse proxy required for remote access"
+                "lightning-master [keygen|backup NEW_PATH|restore SNAPSHOT|--version]\nLM_DB, LM_LISTEN, optional LM_GEOIP_DB, LM_ADMIN_FILE or LM_ADMIN_KEY; TLS reverse proxy required for remote access"
             );
             return Ok(());
         }
@@ -148,11 +149,14 @@ async fn main() -> anyhow::Result<()> {
         }
         builder.create(dir)?;
     }
+    let geo_path = env::var_os("LM_GEOIP_DB").map(PathBuf::from);
+    let locator = geo::Locator::open(geo_path.as_deref())?;
     let db = store::Store::open(&path)?;
     let channels = alerts::Channels::load()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let app = http::router(
         db.clone(),
+        locator,
         &key,
         env::var("LM_LOCAL_HTTP").as_deref() != Ok("1"),
     );

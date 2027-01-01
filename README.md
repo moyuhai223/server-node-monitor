@@ -31,7 +31,7 @@ $env:LM_LOCAL_HTTP = '1'
 ```
 
 1. 在本机打开 `http://127.0.0.1:5080/admin`，用 `master.key` 内容登录。管理密钥相当于管理员密码，不要发给探针。Windows 请用 NTFS 权限限制密钥、数据库和备份的访问。
-2. 添加节点，复制**只显示一次**的节点密钥至该主机的 `agent.key`（纯文本，无 BOM）。除非确实要公开，否则取消“大屏公开”。
+2. 添加节点，复制**只显示一次**的节点密钥至该主机的 `agent.key`（纯文本，无 BOM）。除非确实要公开，否则取消“公开展示”。
 3. 在第二个终端运行探针。本机 Linux 示例：`LM_SERVER=http://127.0.0.1:5080 LM_KEY_FILE=agent.key ./lightning-agent`。Windows 示例：
 
 ```powershell
@@ -55,13 +55,33 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 |---|---|
 | `LM_ADMIN_FILE` / `LM_ADMIN_KEY` | 管理入口密钥文件优先；用 `lightning-master keygen` 生成 32 字节随机值的十六进制文本。更换管理密钥后重启，旧会话失效。 |
 | `LM_LISTEN` / `LM_DB` | 监听地址和数据库路径，默认 `127.0.0.1:5080`、`data/lightning.db`。单实例独占。 |
-| `LM_TRUST_PROXY` | 默认关闭。仅当可信本机反代每次都覆盖 `X-Real-IP` 时设为 `1`。仅用于后台源地址展示，不参与鉴权。 |
+| `LM_TRUST_PROXY` | 默认关闭。仅当可信本机反代每次都覆盖 `X-Real-IP` 时设为 `1`。用于后台源地址及可选离线定位，不参与鉴权。 |
+| `LM_GEOIP_DB` | 可选，主控读取的 GeoLite2-City 或 GeoIP2-City `.mmdb` 绝对路径；不配置时仍可手动标点。 |
 | `LM_WEBHOOK` | 可选 HTTPS 地址，POST JSON `id` 和 `text`。终端按事件编号去重。 |
 | `LM_TG_TOKEN` / `LM_TG_CHAT` | 可选，需同时配置。凭据只通过本机服务环境传入，不由页面或探针下发。 |
 | `LM_SERVER` | Agent 的 Master 源地址，不带子路径。只允许 HTTPS 或字面量回环 HTTP。 |
 | `LM_KEY_FILE` / `LM_AGENT_KEY` | 节点密钥，文件优先。不要把密钥放在命令行。 |
 | `LM_INTERVAL` / `LM_INTERFACE` | 1–15 秒，默认 2 秒。默认累计非回环接口；多网卡、桥接或虚拟网卡应显式选择单个计费网卡。 |
 | `LM_PROXY` / `LM_TCP_TARGET` | 可选代理、单个授权的 TCP 健康检查目标 `host:port`，仅由探针本机配置。检查每十轮一次，2 秒超时。 |
+
+## 世界地图和离线定位
+
+进入 **管理中心 → 管理 → 编辑配置 → 地图位置**。默认不展示，包括此前已创建的节点。只有勾选「公开展示」且有可用坐标的节点才会上图；没有可展示的节点时整块地图隐藏。地图和卡片共用搜索与状态筛选，点击标记或旁边的节点可看详情。
+
+- **手动指定**：无需数据库或代理。输入纬度（−90 至 90，北正）、经度（−180 至 180，东正），如 `35.7`、`139.7`。保存和展示取到 0.1°，请勿输入机房或住址的精确坐标。手动模式完全替代自动定位。
+- **离线 GeoIP**：使用最新成功上报的出口 IP，而非探针网卡列表。地区栏留空时才尝试自动填写地名。受 NAT、出口代理和库覆盖范围影响，标记不代表服务器真实物理位置。地址不可用或查不到时不标点，不回退到旧坐标。
+- **不在地图展示**：移除公开坐标和自动地名，不会隐藏管理员填写的「公开地区」。若要隐藏全部信息，取消「公开展示」。已被访问者看到或保存的数据无法撤回。
+
+启用自动定位时，自备有权使用的 [MaxMind City 数据库](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data/)，主控账户需有读取权限。程序不下载、分发或更新数据库，不向第三方查询节点地址。只在**同机、可信且逐请求覆盖 `X-Real-IP`** 的 TLS 反代后开启信任，例如 Nginx 直面客户端时 `proxy_set_header X-Real-IP $remote_addr;`。不能保证来源可信或主机上有不可信本地用户时，改用手动模式。
+
+Linux 在 `/etc/lightning/master.env` 写入以下配置并重启 `lightning-master`（Windows 设置对应环境变量并替换为绝对路径）：
+
+```ini
+LM_GEOIP_DB=/etc/lightning/GeoLite2-City.mmdb
+LM_TRUST_PROXY=1
+```
+
+主控启动时一次性读取并验证数据库；显式配置无效文件将拒绝启动。更新文件后重启；移除 `LM_GEOIP_DB` 并重启可停用自动定位。数据库不属于 SQLite 备份，请单独管理。底图来自 [Natural Earth](https://www.naturalearthdata.com/) 1:110m 陆地轮廓，不请求在线瓦片。
 
 ## 数据与恢复
 

@@ -29,11 +29,38 @@
     group('mode', root.dataset.theme, v => { root.dataset.theme = v; remember('theme', v); });
     const query = byId('query');
     if (!query) return;
+    for (const select of document.querySelectorAll('select[name=map_mode]')) {
+      const update = () => {
+        const manual = select.value === 'manual';
+        select.closest('fieldset').querySelectorAll('.coord input').forEach(input => {
+          input.required = manual;
+          input.disabled = !manual;
+          input.parentElement.hidden = !manual;
+        });
+      };
+      select.addEventListener('change', update);
+      update();
+    }
     const publicPage = !!byId('cards');
+    const atlas = byId('atlas');
+    let lastMap = byId('geo-data')?.outerHTML;
+    if (atlas) {
+      atlas.open = saved('atlas', ['open', 'closed']) === 'open';
+      atlas.addEventListener('toggle', () => remember('atlas', atlas.open ? 'open' : 'closed'));
+      const markLocation = event => {
+        const id = event.target.closest('[data-geo]')?.dataset.geo;
+        atlas.querySelectorAll('[data-geo]').forEach(el => el.classList.toggle('highlight', el.dataset.geo === id));
+      };
+      for (const kind of ['pointerover', 'focusin']) atlas.addEventListener(kind, markLocation);
+      for (const kind of ['pointerleave', 'focusout']) atlas.addEventListener(kind, () => {
+        atlas.querySelectorAll('.highlight').forEach(el => el.classList.remove('highlight'));
+      });
+    }
     let filter = 'all';
     function apply() {
       const term = query.value.trim().toLowerCase();
       const rows = document.querySelectorAll('[data-state]');
+      const visible = new Set();
       let count = 0;
       for (const row of rows) {
         const state = filter === 'all' || row.dataset.state === filter ||
@@ -41,7 +68,22 @@
         const matches = !term || [...row.querySelectorAll('.identity h3, .identity small, .vendor span')]
           .some(el => el.textContent.toLowerCase().includes(term));
         row.hidden = !(state && matches);
-        if (!row.hidden) count++;
+        if (!row.hidden) {
+          count++;
+          if (atlas) visible.add(row.dataset.node);
+        }
+      }
+      if (atlas) {
+        const places = atlas.querySelectorAll('.place');
+        atlas.hidden = places.length === 0;
+        let mapped = 0;
+        for (const link of atlas.querySelectorAll('[data-geo]')) {
+          const show = visible.has(link.dataset.geo);
+          link.toggleAttribute('hidden', !show);
+          if (show && link.classList.contains('place')) mapped++;
+        }
+        byId('geo-count').textContent = mapped + ' 个节点';
+        byId('geo-empty').hidden = mapped !== 0;
       }
       byId('no-results').hidden = count > 0 || rows.length === 0;
     }
@@ -70,7 +112,16 @@
         frame.innerHTML = event.data;
         const summary = frame.content.querySelector('#summary');
         const cards = frame.content.querySelector('#cards');
-        if (!summary || !cards) return;
+        const map = frame.content.querySelector('#geo-data');
+        if (!summary || !cards || !map) return;
+        const signature = map.outerHTML;
+        const oldMapFocus = document.activeElement.closest('[data-geo]');
+        if (signature !== lastMap) {
+          const top = atlas.querySelector('.places').scrollTop;
+          byId('geo-data').replaceWith(map);
+          map.querySelector('.places').scrollTop = top;
+          lastMap = signature;
+        }
         const focused = document.activeElement.closest('[data-node]')?.dataset.node;
         byId('summary').replaceWith(summary);
         const existing = byId('cards');
@@ -79,6 +130,11 @@
         const ts = byId('status');
         ts.textContent = '实时更新 · ' + ts.textContent;
         apply();
+        if (oldMapFocus && !oldMapFocus.isConnected) {
+          const selector = oldMapFocus.classList.contains('pin') ? '.pin' : '.place';
+          const target = [...map.querySelectorAll(selector)].find(el => el.dataset.geo === oldMapFocus.dataset.geo && !el.hasAttribute('hidden'));
+          (target || query).focus({ preventScroll: true });
+        }
         if (changed && focused) {
           const target = [...cards.children].find(el => el.dataset.node === focused && !el.hidden);
           (target || query).focus({ preventScroll: true });
