@@ -128,10 +128,7 @@ async fn protect(req: Request, next: Next) -> Response {
 }
 async fn home(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
     let nodes = s.db.call(|db| store::public(db, now())).await?;
-    Ok(Html(lm_web::dashboard(
-        brand(&h),
-        &lm_web::grid(&nodes, now()),
-    )))
+    Ok(Html(lm_web::dashboard(brand(&h), &nodes, now())))
 }
 async fn public(State(s): State<App>) -> Result<Json<Vec<lm_core::PublicNode>>> {
     Ok(Json(s.db.call(|db| store::public(db, now())).await?))

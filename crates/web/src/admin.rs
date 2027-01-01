@@ -1,4 +1,4 @@
-use super::{badge, date, layout, meter, size};
+use super::{badge, date, icon, identity, layout, meter, no_matches, size, state, toolbar};
 use chrono::Utc;
 use lm_core::{Config, Event, Node, percent};
 use maud::{Markup, html};
@@ -10,21 +10,21 @@ fn csrf(token: &str) -> Markup {
 
 pub fn login(brand: &str) -> String {
     let view = html! {
-        section.box.narrow {
-            div.eyebrow { "OPERATOR ACCESS" }
-            h1 { "管理中心" }
+        section.panel.narrow {
+            span.bolt { (icon("lock")) }
+            h1 { "登录管理中心" } p { "使用主控的管理员密钥登录，而非节点密钥。" }
             form method="post" action="/login" {
                 label { "管理密钥" input type="password" name="secret" required autocomplete="current-password"; }
                 button { "登录" }
             }
         }
     };
-    layout("登录", brand, view, false)
+    layout("登录", brand, view, true)
 }
 
 pub fn key_page(brand: &str, key: &str, id: i64) -> String {
     let view = html! {
-        section.box.narrow {
+        section.panel.narrow {
             h2 { "节点 #" (id) " 的专属密钥" }
             p { "此密钥只显示一次。请把它存入探针主机上仅服务用户可读的文件，不要添加到命令行参数。" }
             code #key { (key) }
@@ -33,22 +33,33 @@ pub fn key_page(brand: &str, key: &str, id: i64) -> String {
             a.action href="/admin" { "已保存，返回管理中心" }
         }
     };
-    layout("节点密钥", brand, view, false)
+    layout("节点密钥", brand, view, true)
 }
 
 fn input(name: &str, label: &str, value: impl std::fmt::Display, kind: &str) -> Markup {
-    html! { label { (label) input name=(name) type=(kind) value=(value); } }
+    let (min, max) = match name {
+        "reset_day" => (Some(1), Some(28)),
+        "cpu_limit" => (Some(1), Some(100)),
+        "monthly_cents" => (Some(0), Some(1_000_000_000)),
+        "quota_gib" => (Some(0), None),
+        _ => (None, None),
+    };
+    html! {label {(label) input name=(name) type=(kind) value=(value) min=[min] max=[max] required[min.is_some() || name=="currency"];}}
 }
 
 fn form(c: &Config, id: i64, token: &str) -> Markup {
     html! {
         form method="post" action="/admin/save" {
             (csrf(token)) input type="hidden" name="id" value=(id);
-            div.fields {
-                label { "公开名称" input name="name" value=(c.name) required; }
+            fieldset.fields {
+                legend {"节点信息"}
+                label {"公开名称" input name="name" value=(c.name) required;}
                 (input("region","公开地区",&c.region,"text"))
                 (input("remark","私密备注",&c.remark,"text"))
                 (input("vendor","供应商",&c.vendor,"text"))
+            }
+            fieldset.fields {
+                legend {"费用与提醒"}
                 (input("monthly_cents","每月费用（分）",c.monthly_cents,"number"))
                 (input("currency","币种（CNY / USD 等）",&c.currency,"text"))
                 (input("expires","到期日期 UTC",&c.expires,"date"))
@@ -57,9 +68,9 @@ fn form(c: &Config, id: i64, token: &str) -> Markup {
                 (input("cpu_limit","CPU 告警阈值 %",c.cpu_limit,"number"))
             }
             div.tools {
-                label { input type="checkbox" name="public" checked[c.public]; "大屏公开" }
-                label { input type="checkbox" name="maintenance" checked[c.maintenance]; "维护静默" }
-                button { @if id==0 { "创建并生成密钥" } @else { "保存配置" } }
+                label {input type="checkbox" name="public" checked[c.public]; "公开展示"}
+                label {input type="checkbox" name="maintenance" checked[c.maintenance]; "维护静默"}
+                button { @if id==0 {"创建并生成密钥"} @else {"保存配置"} }
             }
         }
     }
@@ -68,9 +79,9 @@ fn form(c: &Config, id: i64, token: &str) -> Markup {
 fn controls(n: &Node, token: &str) -> Markup {
     let id = n.view.id;
     html! {
-        details { summary { "编辑配置" } (form(&n.config,id,token)) }
+        details.edit { summary { "编辑配置" } (form(&n.config,id,token)) }
         details {
-            summary { "密钥与删除" }
+            summary { "密钥与删除" } p { "重置后原密钥立即失效。删除会同时清除该节点的历史记录。" }
             @for (name,label) in [("rotate","重置密钥"),("delete","删除节点和历史")] {
                 form.tools method="post" action=(format!("/admin/{name}")) {
                     (csrf(token)) input type="hidden" name="id" value=(id);
@@ -82,72 +93,94 @@ fn controls(n: &Node, token: &str) -> Markup {
     }
 }
 
-fn asset(n: &Node, token: &str) -> Markup {
+fn asset(n: &Node, token: &str, now: i64) -> Markup {
     let c = &n.config;
+    let expires = c.expiry();
+    let due = expires.is_some_and(|v| v <= now + 7 * 86400);
+    let overdue = expires.is_some_and(|v| v <= now);
     html! {
-        section.box {
-            div.line { h3 { (n.view.name) " · #" (n.view.id) } (badge(&n.view)) }
-            p {
-                @if !c.vendor.is_empty() { (c.vendor) " · " }
-                @if !c.remark.is_empty() { (c.remark) " · " }
-                @if c.public { "公开" } @else { "私有" }
-                @if !c.expires.is_empty() { " · 到期 " (c.expires) }
-            }
-            p {
-                "本期流量 " (size(n.traffic)) " / "
-                @if c.quota_gib==0 { "不限" } @else { (c.quota_gib) " GiB" }
-                "　最后上报 " (date(n.view.seen))
-            }
-            @if let Some(r)=&n.report {
-                p { (r.os) " · " (r.cpu_model) " × " (r.cores) }
-                p { "来源 " (n.peer) " · " (r.addresses.join(" · ")) }
-                div.metrics {
-                    (meter("CPU",r.cpu_pct)) (meter("内存",r.ram_pct()))
-                    (meter("Swap",percent(r.swap_used,r.swap)))
+        details.asset data-state=(state(&n.view)) data-due=(due) {
+            summary {
+                (identity(&n.view))
+                (badge(&n.view))
+                div.vendor {span { @if c.vendor.is_empty() {"—"} @else {(c.vendor)} } small { @if c.public {"公开"} @else {"私有"} }}
+                div.traffic { (size(n.traffic)) small { @if c.quota_gib==0 {"不限流量"} @else {"共 " (c.quota_gib) " GiB"} } }
+                div.expiry.soon[due].critical[overdue] {
+                    @if expires.is_some() { (c.expires) } @else { "未设置" }
+                    small { @if overdue {"已到期"} @else if due {"即将到期"} @else {(format!("{:.2} {} / 月",c.monthly_cents as f64 / 100.,c.currency))} }
                 }
-                @for disk in &r.disks {
-                    small { (disk.mount) "　" (size(disk.used)) " / " (size(disk.total)) "　" }
-                }
+                span.expand {"管理" (icon("caret"))}
             }
-            p { a href=(format!("/admin/node/{}",n.view.id)) { "历史趋势 →" } }
-            (controls(n,token))
+            div.assetbody {
+                div.line {b {"节点 #" (n.view.id)} a href=(format!("/admin/node/{}",n.view.id)) {"历史趋势 →"}}
+                p.compact-info {
+                    @if c.public {"公开"} @else {"私有"}
+                    @if !c.vendor.is_empty() {" · " (c.vendor)}
+                    " · 本期 " (size(n.traffic)) @if c.quota_gib>0 {" / " (c.quota_gib) " GiB"}
+                    @if expires.is_some() { " · 到期 " (c.expires) }
+                    " · " (format!("{:.2} {} / 月",c.monthly_cents as f64/100.,c.currency))
+                }
+                p {"最后上报：" (date(n.view.seen)) @if !c.remark.is_empty() {" · 备注：" (c.remark)} }
+                @if let Some(r)=&n.report {
+                    p {(r.os) " · " (r.cpu_model) " × " (r.cores)}
+                    div.metrics {
+                        (meter("CPU",Some(r.cpu_pct))) (meter("内存",Some(r.ram_pct())))
+                        (meter("Swap",(r.swap>0).then(||percent(r.swap_used,r.swap))))
+                    }
+                    details {summary {"网络与磁盘"}
+                        p {"来源 " (n.peer) " · " (r.addresses.join(" · "))}
+                        @for disk in &r.disks {p {(disk.mount) "　" (size(disk.used)) " / " (size(disk.total))}}
+                    }
+                }
+                (controls(n,token))
+            }
         }
     }
 }
 
 pub fn admin(brand: &str, nodes: &[Node], events: &[Event], token: &str) -> String {
+    let now = Utc::now().timestamp();
     let mut cost = BTreeMap::<&str, u64>::new();
     for n in nodes {
         *cost.entry(&n.config.currency).or_default() += n.config.monthly_cents;
     }
-    let limit = Utc::now().timestamp() + 7 * 86400;
     let due = nodes
         .iter()
-        .filter(|n| n.config.expiry().is_some_and(|t| t <= limit))
+        .filter(|n| n.config.expiry().is_some_and(|t| t <= now + 7 * 86400))
         .count();
-    let offline = nodes
-        .iter()
-        .filter(|n| !n.view.online && !n.config.maintenance)
-        .count();
+    let offline = nodes.iter().filter(|n| state(&n.view) == "offline").count();
     let view = html! {
-        div.line {
-            h1 { "管理中心" }
-            form method="post" action="/logout" { (csrf(token)) button.secondary { "退出" } }
+        div.line.pagehead {
+            h1 {"管理中心"}
+            form method="post" action="/logout" { (csrf(token)) button.secondary { (icon("exit")) "退出" } }
         }
-        div.stats {
-            span { "全部 " b { (nodes.len()) } } span { "离线 " b { (offline) } }
-            span { "7 日内到期 " b { (due) } }
-            @for (unit,cents) in cost {
-                span { "月费 " b { (format!("{:.2} {unit}",cents as f64/100.)) } }
+        section.stats {
+            @for (i,t,v) in [("server","全部节点",nodes.len()),("warn","离线节点",offline),("calendar","已到期或 7 日内到期",due)] {
+                div.panel.stat {span {(icon(i))} div {small {(t)} strong {(v)}}}
+            }
+            div.panel.stat.cost {span {(icon("cash"))} div {small {"预计月费"}
+                @if cost.is_empty() {strong {"—"}}
+                @for (unit,cents) in cost { strong {(format!("{:.2}",cents as f64/100.)) " " small {(unit)}} }
+            }}
+        }
+        section.inventory {
+            h2 {"节点管理"}
+            details.create {summary {"＋ 添加节点"} div.panel {(form(&Config::default(),0,token))}}
+            (toolbar(true))
+            div.panel.assets {
+                @if nodes.is_empty() {div.empty {h3 {"还没有节点"} p {"添加节点后，为探针保存专属密钥。"}}}
+                @else {
+                    div.columns { @for name in ["节点 / 地区","状态","供应商 / 可见性","本期流量","到期日 / 月费","操作"] {span {(name)}} }
+                    @for n in nodes {(asset(n,token,now))}
+                }
+                (no_matches())
             }
         }
-        details.box { summary { "＋ 添加节点" } (form(&Config::default(),0,token)) }
-        @for n in nodes { (asset(n,token)) }
-        section.box {
-            h2 { "告警与恢复" }
-            @if events.is_empty() { p { "暂无事件" } }
-            @for e in events { p { small { (date(e.ts)) } " · " (e.name) " · " (e.message) } }
+        section.panel.events {
+            h2 {"告警与恢复"}
+            @if events.is_empty() {p {"暂无事件"}}
+            @for e in events { div.event {small {(date(e.ts))} b {(e.name)} span {(e.message)} } }
         }
     };
-    layout("管理中心", brand, view, false)
+    layout("管理中心", brand, view, true)
 }
