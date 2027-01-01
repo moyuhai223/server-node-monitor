@@ -24,6 +24,30 @@ CREATE TABLE IF NOT EXISTS metrics (
  PRIMARY KEY(node,span,ts)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS metrics_expiry ON metrics(span,ts);
+-- Counters enter exactly one day at report time. Seed once from retained v2
+-- metrics, never from host uptime or from absence of heartbeats.
+CREATE TABLE IF NOT EXISTS daily_traffic (
+ node INTEGER NOT NULL REFERENCES nodes ON DELETE CASCADE,
+ day INTEGER NOT NULL, first_at INTEGER NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL,
+ PRIMARY KEY(node,day)
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO daily_traffic
+ SELECT node,ts/86400*86400,min(ts),cast(total(rx) AS INTEGER),cast(total(tx) AS INTEGER)
+ FROM metrics WHERE NOT EXISTS (SELECT 1 FROM daily_traffic) GROUP BY node,ts/86400;
+CREATE TABLE IF NOT EXISTS availability (
+ node INTEGER NOT NULL REFERENCES nodes ON DELETE CASCADE,
+ day INTEGER NOT NULL, online INTEGER NOT NULL, offline INTEGER NOT NULL,
+ maintenance INTEGER NOT NULL, outages INTEGER NOT NULL,
+ PRIMARY KEY(node,day)
+) WITHOUT ROWID;
+-- Never bridge a master restart, database restore or agent key rotation.
+CREATE TEMP TABLE IF NOT EXISTS observation (
+ node INTEGER PRIMARY KEY, at INTEGER NOT NULL, valid_until INTEGER NOT NULL
+);
+CREATE TEMP TRIGGER IF NOT EXISTS forget_deleted AFTER DELETE ON main.nodes
+ BEGIN DELETE FROM observation WHERE node=OLD.id; END;
+CREATE TEMP TRIGGER IF NOT EXISTS forget_rotated AFTER UPDATE OF key_hash ON main.nodes
+ BEGIN DELETE FROM observation WHERE node=OLD.id; END;
 -- Destination addresses never enter the quality tables. Each label has exactly one active protocol.
 CREATE TABLE IF NOT EXISTS route_state (
  node INTEGER NOT NULL REFERENCES nodes ON DELETE CASCADE,

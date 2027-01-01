@@ -1,5 +1,6 @@
 //! Native Lightning Monitor server. HTTP terminates on loopback; expose via a trusted TLS proxy.
 mod alerts;
+mod analytics;
 mod auth;
 mod geo;
 mod http;

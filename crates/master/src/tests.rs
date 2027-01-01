@@ -584,3 +584,176 @@ mod policy_tests {
         assert_eq!(r.conditions(&n, t)[2].1, Some(false));
     }
 }
+
+mod operations {
+    use super::*;
+    use crate::analytics::{availability, dashboard, observe, record};
+    use lm_core::analytics::{DAY, Time, Traffic, boundary, midnight};
+
+    #[test]
+    fn one_outage_across_midnight_with_exact_timeout_and_recovery() {
+        let (db, _) = fixture();
+        let t = midnight(now());
+        let first = t - 45;
+        for offset in [-45, -25, -5, 10] {
+            observe(&db, 1, t + offset, first, false).unwrap();
+        }
+        observe(&db, 1, t + 15, t + 15, false).unwrap();
+        observe(&db, 1, t + 25, t + 15, false).unwrap();
+        let data = availability(&db, 1, t + 25).unwrap();
+        assert_eq!(
+            data.days[28],
+            Time {
+                online: 30,
+                offline: 15,
+                outages: 1,
+                maintenance: 0
+            }
+        );
+        assert_eq!(
+            data.days[29],
+            Time {
+                online: 10,
+                offline: 15,
+                outages: 0,
+                maintenance: 0
+            }
+        );
+        assert_eq!(data.last(30).outages, 1);
+    }
+
+    #[test]
+    fn maintenance_missing_heartbeats_and_monitor_gaps_are_not_outages() {
+        let (db, _) = fixture();
+        let t = midnight(now()) + 60;
+        observe(&db, 1, t, 0, false).unwrap();
+        assert_eq!(count(&db, "observation"), 0);
+        for (offset, seen, pause) in [
+            (1, 1, false),
+            (11, 1, true),
+            (31, 1, true),
+            (41, 41, false),
+            (51, 41, false),
+            (120, 120, false),
+        ] {
+            observe(&db, 1, t + offset, t + seen, pause).unwrap();
+        }
+        assert_eq!(
+            availability(&db, 1, t + 120).unwrap().last(7),
+            Time {
+                online: 10,
+                maintenance: 40,
+                ..Default::default()
+            }
+        );
+    }
+
+    #[test]
+    fn rotation_clears_only_cursor_and_deletion_cascades() {
+        let (mut db, _) = fixture();
+        let t = now();
+        store::receive(&mut db, b"key", sample(1), String::new(), t * 1000).unwrap();
+        alerts::evaluate(&mut db, t + 10, &[]).unwrap();
+        store::rotate(&db, 1, b"new").unwrap();
+        assert_eq!(count(&db, "observation"), 0);
+        assert_eq!(availability(&db, 1, t + 10).unwrap().last(7).online, 10);
+        store::receive(&mut db, b"new", sample(2), String::new(), (t + 20) * 1000).unwrap();
+        db.execute("DELETE FROM nodes", []).unwrap();
+        for table in ["observation", "availability", "daily_traffic"] {
+            assert_eq!(count(&db, table), 0);
+        }
+    }
+
+    #[test]
+    fn failed_report_rolls_back_traffic_and_availability() {
+        let (mut db, _) = fixture();
+        let t = now() * 1000;
+        store::receive(&mut db, b"key", sample(1), String::new(), t).unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject BEFORE INSERT ON metrics BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )
+        .unwrap();
+        assert!(store::receive(&mut db, b"key", sample(2), String::new(), t + 5000).is_err());
+        let data = dashboard(&db, None, t / 1000 + 5).unwrap().unwrap();
+        assert_eq!(data.ranking[0].traffic.bytes(), 0);
+        assert_eq!(data.bill.used, 0);
+        assert_eq!(data.availability.last(7), Time::default());
+    }
+
+    #[test]
+    fn calendar_month_and_day_totals_are_distinct_from_custom_bills() {
+        let (mut db, mut c) = fixture();
+        c.reset_day = 15;
+        store::edit(&db, 1, &c).unwrap();
+        let jan = boundary(2027 * 12, 1);
+        for (seq, at) in [(1, jan - 20), (2, jan - 10), (3, jan + 5), (4, jan + 10)] {
+            store::receive(&mut db, b"key", sample(seq), String::new(), at * 1000).unwrap();
+        }
+        let a = dashboard(&db, None, jan + 10).unwrap().unwrap();
+        assert_eq!(a.daily.len(), 2);
+        assert_eq!(a.monthly[0].1, Traffic { rx: 100, tx: 10 });
+        assert_eq!(a.monthly[1], (jan, Traffic { rx: 200, tx: 20 }));
+        assert_eq!(a.bill.used, 330);
+        let reset = jan + 14 * DAY;
+        assert_eq!(dashboard(&db, None, reset).unwrap().unwrap().bill.used, 0);
+        store::receive(&mut db, b"key", sample(5), String::new(), reset * 1000).unwrap();
+        assert_eq!(dashboard(&db, None, reset).unwrap().unwrap().bill.used, 110);
+    }
+
+    #[test]
+    fn editing_reset_day_recalculates_before_next_heartbeat() {
+        let (db, mut c) = fixture();
+        let t = now();
+        c.reset_day = 15;
+        let start = boundary(lm_core::cycle(t, 15), 15);
+        record(&db, 1, start - 1, 1000, 100).unwrap();
+        record(&db, 1, start, 60, 40).unwrap();
+        store::edit(&db, 1, &c).unwrap();
+        assert_eq!(store::nodes(&db, t).unwrap()[0].traffic, 100);
+        assert_eq!(dashboard(&db, None, t).unwrap().unwrap().bill.used, 100);
+    }
+
+    #[test]
+    fn ranking_uses_same_30_days_and_ties_are_stable() {
+        let (db, c) = fixture();
+        let t = now();
+        store::create(&db, &c, b"two", t).unwrap();
+        store::create(&db, &c, b"three", t).unwrap();
+        record(&db, 1, t - 30 * DAY, 9999, 0).unwrap();
+        record(&db, 2, t - 29 * DAY, 1, 2).unwrap();
+        record(&db, 3, t, 2, 1).unwrap();
+        let data = dashboard(&db, Some(1), t).unwrap().unwrap();
+        assert_eq!(
+            data.ranking.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [2, 3, 1]
+        );
+        assert_eq!(data.selected, 2);
+        assert!(data.daily.is_empty());
+        assert!(matches!(dashboard(&db, Some(100), t), Err(Error::Missing)));
+    }
+
+    #[test]
+    fn backfill_runs_once_and_compaction_retains_twelve_calendar_months() {
+        let (mut db, _) = fixture();
+        let t = midnight(now());
+        db.execute("INSERT INTO metrics VALUES(1,?,60,10,20,100,80,1)", [t])
+            .unwrap();
+        for _ in 0..2 {
+            db.execute_batch(include_str!("schema.sql")).unwrap();
+        }
+        let oldest = boundary(lm_core::cycle(t, 1) - 11, 1);
+        record(&db, 1, oldest - 1, 1, 1).unwrap();
+        record(&db, 1, oldest, 10, 1).unwrap();
+        db.execute(
+            "INSERT INTO availability VALUES(1,?,30,0,0,0)",
+            [t - 30 * DAY],
+        )
+        .unwrap();
+        store::compact(&mut db, t).unwrap();
+        assert_eq!(count(&db, "availability"), 0);
+        assert_eq!(count(&db, "daily_traffic"), 2);
+        let a = dashboard(&db, None, t).unwrap().unwrap();
+        assert_eq!(a.daily[0].1.bytes(), 180);
+        assert_eq!(a.monthly[0].0, oldest);
+    }
+}

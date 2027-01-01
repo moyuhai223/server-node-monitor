@@ -123,6 +123,7 @@ pub fn router(
         )
         .route("/logout", post(logout))
         .route("/admin", get(admin_page))
+        .route("/admin/analytics", get(analytics))
         .route("/admin/notifications", get(notify::page))
         .route("/admin/notifications/rules", post(notify::save))
         .route("/admin/notifications/channel", post(notify::toggle))
@@ -218,9 +219,24 @@ async fn admin_detail(
     s.sessions.require(&h)?;
     node_page(s, id, q, h, true).await
 }
+#[derive(Deserialize)]
+struct Selection {
+    node: Option<i64>,
+}
+async fn analytics(
+    State(s): State<App>,
+    h: HeaderMap,
+    Query(q): Query<Selection>,
+) -> Result<Html<String>> {
+    s.sessions.require(&h)?;
+    let data =
+        s.db.call(move |db| crate::analytics::dashboard(db, q.node, now()))
+            .await?;
+    Ok(Html(lm_web::analytics_page(brand(&h), data.as_ref())))
+}
 async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Result<Html<String>> {
     let days = q.days.unwrap_or(1);
-    let (node, p, routes) =
+    let (node, p, routes, availability) =
         s.db.call(move |db| {
             let p = store::history(db, id, days, private)?;
             let mut n = store::nodes(db, now())?
@@ -228,7 +244,12 @@ async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Re
                 .find(|n| n.view.id == id)
                 .ok_or(Error::Missing)?;
             s.locator.apply(&mut n);
-            Ok((n.view, p, crate::quality::history(db, id, days, private)?))
+            Ok((
+                n.view,
+                p,
+                crate::quality::history(db, id, days, private)?,
+                crate::analytics::availability(db, id, now())?,
+            ))
         })
         .await?;
     Ok(Html(lm_web::detail(
@@ -236,6 +257,7 @@ async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Re
         &node,
         &p,
         &routes,
+        &availability,
         days,
         private,
     )))

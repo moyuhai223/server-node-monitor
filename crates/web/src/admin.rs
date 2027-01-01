@@ -189,6 +189,7 @@ pub fn admin(
         div.line.pagehead {
             h1 {"管理中心"}
             div.notice-actions {
+                a.notice-link href="/admin/analytics" {(icon("pulse")) "运营分析"}
                 a.notice-link href="/admin/notifications" {(icon("bell")) "通知中心"}
                 form method="post" action="/logout" { (csrf(token)) button.secondary { (icon("exit")) "退出" } }
             }

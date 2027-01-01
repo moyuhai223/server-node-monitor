@@ -1,4 +1,5 @@
 //! Wire contract and deterministic rules. No IO, database or UI dependencies.
+pub mod analytics;
 pub mod notifications;
 pub mod quality;
 use chrono::{DateTime, Datelike, NaiveDate};

@@ -1,4 +1,5 @@
-use crate::{Error, Result, now};
+use crate::{Error, Result, analytics, now};
+use lm_core::analytics::{DAY, boundary, midnight};
 use lm_core::{Config, Event, Node, OFFLINE_SECS, Point, PublicNode, Report, counters, cycle};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::Arc;
@@ -57,9 +58,19 @@ pub fn edit(db: &Connection, id: i64, c: &Config) -> Result<()> {
     if !c.valid() {
         return Err(Error::Bad);
     }
+    let period = cycle(now(), c.reset_day);
+    // The current bill is cached for the dashboard and alert evaluator. A change
+    // of reset day must rebuild it even when the month index happens to match.
     if db.execute(
-        "UPDATE nodes SET hot_since=CASE WHEN json_extract(config,'$.cpu_limit')=? THEN hot_since END, config=? WHERE id=?",
-        params![c.cpu_limit,serde_json::to_string(c)?, id],
+        "UPDATE nodes SET hot_since=CASE WHEN json_extract(config,'$.cpu_limit')=?1 THEN hot_since END,
+         traffic=CASE WHEN json_extract(config,'$.reset_day')=?2 THEN traffic ELSE
+           (SELECT CAST(TOTAL(rx+tx) AS INTEGER) FROM daily_traffic WHERE node=?3 AND day>=?4 AND day<?5) END,
+         cycle=CASE WHEN json_extract(config,'$.reset_day')=?2 THEN cycle ELSE ?6 END,
+         config=?7 WHERE id=?3",
+        params![
+            c.cpu_limit, c.reset_day, id, boundary(period, c.reset_day),
+            boundary(period + 1, c.reset_day), period, serde_json::to_string(c)?,
+        ],
     )? == 0
     {
         return Err(Error::Missing);
@@ -117,6 +128,8 @@ pub fn receive(db: &mut Connection, key: &[u8], r: Report, peer: String, ms: i64
     if let Some(batch) = &r.routes {
         crate::quality::record(&tx, id, batch, t, c.maintenance)?;
     }
+    analytics::record(&tx, id, t, rx, up)?;
+    analytics::observe(&tx, id, t, t, c.maintenance)?;
     let dt = (ms - prev_ms).max(1) as u64;
     let rate = |v: u64| v.saturating_mul(1000) / dt;
     let period = cycle(t, c.reset_day);
@@ -264,6 +277,14 @@ pub fn compact(db: &mut Connection, t: i64) -> Result<()> {
             params![src, before],
         )?;
     }
+    tx.execute(
+        "DELETE FROM availability WHERE day<?",
+        [midnight(t) - 29 * DAY],
+    )?;
+    tx.execute(
+        "DELETE FROM daily_traffic WHERE day<?",
+        [boundary(cycle(t, 1) - 11, 1)],
+    )?;
     for sql in [
         "DELETE FROM metrics WHERE ts<?",
         "DELETE FROM route_samples WHERE ts<?",

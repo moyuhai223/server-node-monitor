@@ -157,8 +157,8 @@ meter::-moz-meter-bar {background:var(--bar);border-radius:6px}
 .axis {display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;margin-block:-9px}
 .scale {margin:16px 0 0 46px}
 .compact-info {display:none}
-.chart {display:block;width:100%;height:clamp(180px,24vw,285px);overflow:visible;margin:0;background:repeating-linear-gradient(0deg,var(--rule),transparent 1px,transparent 25%);border-top:1px solid var(--rule)}
-.chart polyline {fill:none;stroke-width:2;vector-effect:non-scaling-stroke}
+.chart,.speed-plot {display:block;width:100%;height:clamp(180px,24vw,285px);overflow:visible;margin:0;background:repeating-linear-gradient(0deg,var(--rule),transparent 1px,transparent 25%);border-top:1px solid var(--rule)}
+.chart path,.speed-plot path {fill:none;stroke-linecap:round;stroke-width:2;vector-effect:non-scaling-stroke}
 .pagehead {margin-bottom:21px}
 .stats {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:15px}
 .stat {display:flex;padding:19px;gap:15px;align-items:center}
@@ -457,4 +457,70 @@ code,pre {display:block;white-space:pre-wrap;word-break:break-all;font:13px/1.65
   .nc-title {gap:8px}
   .nc-who {flex-wrap:wrap}
   .nc-who b {font-size:12px}
+}
+
+/* Operations: 30-day ranking, billing and observation windows. */
+.notice-actions,.legend {flex-wrap:wrap}
+.analysis-grid,.volumes {display:grid;gap:18px;grid-template-columns:minmax(310px, .87fr) minmax(0,1.5fr)}
+.volumes {grid-template-columns:repeat(2,minmax(0,1fr));margin-top:18px;align-items:start}
+.analysis-grid>.panel,.volume,.bill,.uptime-panel {padding:22px 24px}
+.detail+.uptime-panel {margin-top:18px}
+.ranking {grid-row:span 2;display:flex;flex-direction:column;gap:14px}
+.rank-list {max-height:415px;overflow:auto;flex:1}
+.rank-row {display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:7px 9px;padding:10px 12px;border-radius:9px;color:var(--ink)}
+.rank-row b {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:550}
+.rank-row span {font-size:12px;color:var(--muted);grid-row:span 2}
+.rank-row strong {font-weight:600;font-size:13px}
+.rank-row:hover {background:var(--tint)}
+.rank-row.selected {background:var(--soft);color:var(--accent)}
+.analytics progress {display:block;appearance:none;border:0;border-radius:6px;background:var(--track);overflow:hidden;width:100%;height:8px;margin:16px 0 7px;color:var(--accent)}
+.analytics progress::-webkit-progress-bar {background:var(--track)}
+.analytics progress::-webkit-progress-value {background:#477ff0;border-radius:6px}
+.analytics progress::-moz-progress-bar {background:#477ff0;border-radius:6px}
+.analytics .rank-row progress {grid-column:2/4;margin:0;height:5px}
+.bill a {font-size:13px;white-space:nowrap}
+.bill>small:first-of-type {display:block;margin-top:4px}
+.bill-values,.uptime-values {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:20px 0 0}
+.uptime-values {grid-template-columns:repeat(4,minmax(0,1fr))}
+.bill-values strong,.uptime-values strong {display:block;margin-top:3px;font-size:clamp(17px,1.55vw,23px);font-weight:650;letter-spacing:-.02em}
+.bill-values strong.risk {color:var(--amber)}
+.uptime-values>div:nth-child(-n+2) strong {color:var(--green)}
+.day-strip {display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:4px;margin:19px 0 8px}
+.day-strip span {height:26px;border-radius:4px}
+[data-health=up] {background:#10b398}
+[data-health=down] {background:#ed6579}
+[data-health=pause] {background:#f2b148}
+[data-health=unknown] {background:var(--track)}
+.health-key {display:flex;gap:12px;align-items:center}
+.health-key i {display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:2px}
+.health-info,.volume details {margin-top:16px;font-size:13px;color:var(--muted)}
+.health-info summary,.volume summary {color:var(--accent);font-size:12px}
+.table-scroll {margin-top:10px;max-height:320px;overflow:auto}
+.table-scroll table {width:100%;text-align:right;font-size:12px;white-space:nowrap;border-collapse:collapse}
+.table-scroll :is(th,td) {padding:9px 6px;border-bottom:1px solid var(--rule)}
+.table-scroll th {position:sticky;top:0;background:var(--tint)}
+.table-scroll :is(th,td):first-child {text-align:left}
+.volume-chart {display:flex;gap:5px;align-items:end;height:120px;background:repeating-linear-gradient(0deg,var(--rule),transparent 1px,transparent 25%);margin:0 0 8px}
+.volume-chart div {flex:1;max-width:42px;min-width:0}
+.volume-chart svg {display:block;width:100%;height:120px}
+.method {display:block;margin-top:13px;line-height:1.65}
+.net-plot {grid-template-columns:max-content minmax(0,1fr)}
+@media(max-width:1000px) {
+  .analysis-grid {grid-template-columns:minmax(0,1fr)}
+  .ranking {grid-row:auto}
+  .rank-list {max-height:225px}
+}
+@media(max-width:720px) {
+  .volumes {grid-template-columns:minmax(0,1fr)}
+  .analysis-grid>.panel,.volume,.bill,.uptime-panel {padding:17px}
+  .day-strip {gap:2px}
+  .day-strip span {border-radius:2px;height:22px}
+  .volume-chart {gap:3px}
+  .legend {gap:8px 15px;font-size:12px}
+  .uptime-values,.bill-values {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bill-values div:last-child {grid-column:span 2}
+  .rank-row {padding-inline:8px}
+  .strip-labels .health-key {order:3;width:100%;gap:6px;justify-content:space-between}
+  .plot .axis small {font-size:10px}
+  .notice-actions {max-width:100%}
 }

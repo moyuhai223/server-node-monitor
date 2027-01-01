@@ -102,6 +102,7 @@ pub fn evaluate(db: &mut Connection, t: i64, channels: &[&str]) -> Result<()> {
         .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?
     };
     for n in store::nodes(&tx, t)? {
+        crate::analytics::observe(&tx, n.view.id, t, n.view.seen, n.config.maintenance)?;
         if n.config.maintenance {
             continue;
         }

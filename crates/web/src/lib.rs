@@ -3,6 +3,8 @@ use chrono::DateTime;
 use lm_core::{Point, PublicNode};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod admin;
+mod analytics;
+pub use analytics::analytics_page;
 mod map;
 mod notifications;
 mod quality;
@@ -236,27 +238,18 @@ pub fn detail(
     n: &PublicNode,
     p: &[Point],
     routes: &[lm_core::quality::RouteHistory],
+    availability: &lm_core::analytics::Availability,
     days: i64,
     private: bool,
 ) -> String {
     let base = if private { "/admin/node" } else { "/node" };
-    let line = |cpu: bool| {
-        p.iter()
-            .map(|pt| {
-                let x =
-                    960. * (pt.ts - p[0].ts) as f64 / (p[p.len() - 1].ts - p[0].ts).max(1) as f64;
-                let y = 200. - 2. * if cpu { pt.cpu } else { pt.memory };
-                format!("{x:.1},{y:.1}")
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
     layout(
         &n.name,
         brand,
         html! {
             a href=(if private {"/admin"} else {"/"}) { "← 返回" }
             section.panel.detail { (metrics(n)) }
+            (analytics::uptime(availability))
             section.panel.history {
                 div.line {
                     h2 { @if routes.is_empty() { "历史趋势" } @else { "网络质量" } }
@@ -268,26 +261,7 @@ pub fn detail(
                 }
                 @if !routes.is_empty() { (quality::panel(routes,days)) }
                 @if !routes.is_empty() { h2.resources { "资源趋势" } }
-                @if p.is_empty() { p { "暂无历史数据" } }
-                @else {
-                    div.legend {span {"CPU 使用率"} span {"内存使用率"}}
-                    div.plot {
-                    div.axis aria-hidden="true" { @for label in ["100%","75%","50%","25%","0%"] {small {(label)}} }
-                    svg.chart viewBox="0 0 960 200" preserveAspectRatio="none" role="img" aria-label="CPU 和内存使用率" {
-                        polyline points=(line(true)) stroke="#4279ed" {}
-                        polyline points=(line(false)) stroke="#00a788" {}
-                        @if p.len()==1 {
-                            circle cx="2" cy=(200.-p[0].cpu*2.) r="4" fill="#4279ed" {}
-                            circle cx="2" cy=(200.-p[0].memory*2.) r="4" fill="#00a788" {}
-                        }
-                    }
-                    }
-                    div.line.scale { small { (date(p[0].ts)) } small { (date(p[p.len()-1].ts)) } }
-                    p {
-                        "累计接收 " (size(p.iter().fold(0u64,|a,v|a.saturating_add(v.rx))))
-                        " · 累计发送 " (size(p.iter().fold(0u64,|a,v|a.saturating_add(v.tx))))
-                    }
-                }
+                (analytics::trends(p,days,availability.at))
             }
         },
         private,
@@ -370,7 +344,7 @@ mod tests {
             rx: 0,
             tx: 0,
         };
-        let out = detail("test", &n, &[point], &[], 1, true);
+        let out = detail("test", &n, &[point], &[], &Default::default(), 1, true);
         assert!(out.contains("/admin/node/7?days=7") && out.contains("<circle"));
         assert!(!out.contains("NaN"));
     }
