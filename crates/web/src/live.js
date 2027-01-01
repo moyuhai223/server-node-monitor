@@ -54,6 +54,39 @@
       };
       tick();
     }
+    const fleet = document.querySelector('form.fleet');
+    if (fleet) {
+      const filter = byId('fleet-group');
+      const all = byId('fleet-all');
+      const rows = Array.from(fleet.querySelectorAll('.fleet-row'));
+      const sync = () => {
+        const shown = rows.filter(row => !row.hidden);
+        const n = shown.filter(row => row.querySelector('input').checked).length;
+        byId('selected-count').textContent = `已选 ${n} 个`;
+        all.checked = n > 0 && n === shown.length;
+        all.indeterminate = n > 0 && n < shown.length;
+        fleet.querySelector('button').disabled = n < 1 || n > 200;
+        for (const name of ['group', 'position']) {
+          const input = fleet.elements.namedItem(name);
+          input.disabled = fleet.elements.namedItem('action').value !== name;
+          input.closest('label').hidden = input.disabled;
+        }
+      };
+      filter.addEventListener('change', () => {
+        for (const row of rows) {
+          const key = row.dataset.group ? 'g:' + row.dataset.group : 'none';
+          row.hidden = !!filter.value && key !== filter.value;
+          row.querySelector('input').checked = false;
+        }
+        sync();
+      });
+      all.addEventListener('change', () => {
+        for (const row of rows) row.querySelector('input').checked = !row.hidden && all.checked;
+        sync();
+      });
+      fleet.addEventListener('change', sync);
+      sync();
+    }
     const query = byId('query');
     if (!query) return;
     for (const select of document.querySelectorAll('select[name=map_mode]')) {

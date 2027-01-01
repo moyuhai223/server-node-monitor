@@ -170,7 +170,8 @@ pub fn receive(db: &mut Connection, key: &[u8], r: Report, peer: String, ms: i64
 }
 pub fn nodes(db: &Connection, t: i64) -> Result<Vec<Node>> {
     let mut stmt = db.prepare(
-        "SELECT id,config,seen,report,down,up,traffic,cycle,peer,created,hot_since FROM nodes ORDER BY id",
+        "SELECT id,config,seen,report,down,up,traffic,cycle,peer,created,hot_since FROM nodes
+         ORDER BY COALESCE((SELECT position FROM node_layout WHERE node=nodes.id),0), id",
     )?;
     let mut rows = stmt.query([])?;
     let mut all = Vec::new();
@@ -277,6 +278,18 @@ pub fn compact(db: &mut Connection, t: i64) -> Result<()> {
             params![src, before],
         )?;
     }
+    prune(&tx, t)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Pruning never removes current alarms, queued deliveries, node settings or billing counters.
+pub fn prune(tx: &Connection, t: i64) -> Result<()> {
+    let limits = crate::system::settings(tx)?;
+    tx.execute(
+        "DELETE FROM audit_log WHERE ts<?",
+        [t - i64::from(limits.audit_days) * DAY],
+    )?;
     tx.execute(
         "DELETE FROM availability WHERE day<?",
         [midnight(t) - 29 * DAY],
@@ -288,11 +301,10 @@ pub fn compact(db: &mut Connection, t: i64) -> Result<()> {
     for sql in [
         "DELETE FROM metrics WHERE ts<?",
         "DELETE FROM route_samples WHERE ts<?",
-        "DELETE FROM events WHERE ts<?",
+        "DELETE FROM events WHERE ts<? AND NOT EXISTS (SELECT 1 FROM outbox WHERE event=events.id AND tries<3)",
     ] {
-        tx.execute(sql, [t - 30 * 86400])?;
+        tx.execute(sql, [t - i64::from(limits.history_days) * DAY])?;
     }
-    tx.commit()?;
     Ok(())
 }
 pub fn events(db: &Connection) -> Result<Vec<Event>> {

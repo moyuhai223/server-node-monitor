@@ -2,6 +2,7 @@
 pub mod analytics;
 pub mod notifications;
 pub mod quality;
+pub mod system;
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -38,10 +39,18 @@ pub struct Report {
     /// None: no new batch. Some([]): monitoring explicitly disabled.
     #[serde(default)]
     pub routes: Option<Vec<quality::Reading>>,
+    /// Diagnostic information supplied by the agent, never a trust decision.
+    #[serde(default)]
+    pub agent_version: String,
 }
 impl Report {
     pub fn valid(&self) -> bool {
         self.protocol == PROTOCOL
+            && self.agent_version.len() <= 48
+            && self
+                .agent_version
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || b".-+".contains(&v))
             && self.routes.as_deref().is_none_or(quality::valid_batch)
             && self.seq > 0
             && self.boot > 0

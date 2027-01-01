@@ -8,8 +8,10 @@ pub use analytics::analytics_page;
 mod map;
 mod notifications;
 mod quality;
+mod system;
 pub use admin::*;
 pub use notifications::{NotificationTab, notification_center};
+pub use system::{SystemTab, system_page};
 pub const CSS: &str = include_str!("style.css");
 pub const LIVE: &str = include_str!("live.js");
 

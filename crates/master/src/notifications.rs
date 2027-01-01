@@ -44,6 +44,7 @@ pub fn save(db: &mut Connection, id: i64, cpu: u8, policy: &Rules) -> Result<()>
         tx.execute("UPDATE route_state SET streak=0 WHERE node=?", [id])?;
     }
     tx.execute("INSERT INTO alert_rules(node,data) VALUES(?,?) ON CONFLICT(node) DO UPDATE SET data=excluded.data",params![id,serde_json::to_string(policy)?])?;
+    crate::system::audit(&tx, "修改告警规则", &format!("节点 #{id}"))?;
     tx.commit()?;
     Ok(())
 }
@@ -87,6 +88,7 @@ pub fn enqueue_test(db: &mut Connection, channel: &str, t: i64) -> Result<()> {
         "INSERT INTO outbox(event,channel,due) VALUES(?,?,?)",
         params![id, channel, t],
     )?;
+    crate::system::audit(&tx, "测试通知渠道", channel)?;
     tx.commit()?;
     Ok(())
 }

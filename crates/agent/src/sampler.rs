@@ -89,6 +89,7 @@ impl Sampler {
             addresses: ips.into_iter().take(64).collect(),
             probe_ms: None,
             routes: None,
+            agent_version: env!("CARGO_PKG_VERSION").into(),
         }
     }
 }

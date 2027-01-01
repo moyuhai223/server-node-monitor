@@ -180,7 +180,14 @@ async fn actual_http_report_and_public_snapshot() {
     })
     .await
     .unwrap();
-    let app = http::router(db, geo::Locator::default(), &auth::generate(), vec![], true);
+    let app = http::router(
+        db,
+        geo::Locator::default(),
+        auth::hash(&auth::generate()),
+        snapshots::Service::new(std::path::Path::new(":memory:")),
+        vec![],
+        true,
+    );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
@@ -755,5 +762,136 @@ mod operations {
         let a = dashboard(&db, None, t).unwrap().unwrap();
         assert_eq!(a.daily[0].1.bytes(), 180);
         assert_eq!(a.monthly[0].0, oldest);
+    }
+}
+
+mod system_tests {
+    use super::*;
+    use crate::system::{self, Edit};
+    use lm_core::{analytics::DAY, system::Settings};
+
+    #[test]
+    fn selection_errors_roll_back_every_edit_and_audit() {
+        let (mut db, _) = fixture();
+        for ids in [
+            vec![],
+            vec![1, 1],
+            vec![1, 100],
+            vec![-1],
+            (1..=201).collect(),
+        ] {
+            assert!(system::bulk(&mut db, &ids, Edit::Group("fleet".into())).is_err());
+        }
+        assert!(system::bulk(&mut db, &[1], Edit::Position(10_001)).is_err());
+        assert!(system::bulk(&mut db, &[1], Edit::Group("x".repeat(25))).is_err());
+        assert_eq!(count(&db, "node_layout"), 0);
+        assert_eq!(count(&db, "audit_log"), 0);
+    }
+    #[test]
+    fn fleet_order_is_stable_but_groups_and_versions_are_private() {
+        let (mut db, c) = fixture();
+        store::create(&db, &c, b"another", now()).unwrap();
+        let mut r = sample(1);
+        r.agent_version = "1.4.2-test".into();
+        store::receive(&mut db, b"key", r, String::new(), now() * 1000).unwrap();
+        system::bulk(&mut db, &[2], Edit::Position(-4)).unwrap();
+        system::bulk(&mut db, &[2, 1], Edit::Group("DO_NOT_EXPOSE".into())).unwrap();
+        system::bulk(&mut db, &[2, 1], Edit::Maintenance(true)).unwrap();
+        let items = system::assets(&db, now()).unwrap();
+        assert_eq!(items[0].id, 2);
+        assert!(items[1].mismatch());
+        assert!(
+            items
+                .iter()
+                .all(|a| a.group == "DO_NOT_EXPOSE" && a.maintenance)
+        );
+        let public = store::public(&db, now(), &geo::Locator::default()).unwrap();
+        assert_eq!(public[0].id, 2);
+        let raw = serde_json::to_string(&public).unwrap();
+        assert!(!raw.contains("DO_NOT_EXPOSE") && !raw.contains("1.4.2-test"));
+        db.execute("DELETE FROM nodes WHERE id=2", []).unwrap();
+        assert_eq!(count(&db, "node_layout"), 1);
+        assert_eq!(count(&db, "audit_log"), 3);
+    }
+    #[test]
+    fn retention_respects_exact_boundaries_and_pending_delivery() {
+        let (mut db, _) = fixture();
+        let t = now();
+        system::save(
+            &mut db,
+            &Settings {
+                history_days: 7,
+                audit_days: 30,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        for offset in [0, 1] {
+            db.execute(
+                "INSERT INTO metrics VALUES(1,?,60,20,40,1,2,1)",
+                [t - 7 * DAY - offset],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO audit_log(ts,action,subject) VALUES(?,'event','test')",
+                [t - 30 * DAY - offset],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO events(ts,name,message) VALUES(?,'n','m')",
+                [t - 40 * DAY],
+            )
+            .unwrap();
+        }
+        db.execute(
+            "INSERT INTO outbox(event,channel,due) VALUES(1,'hook',0)",
+            [],
+        )
+        .unwrap();
+        store::prune(&db, t).unwrap();
+        assert_eq!(count(&db, "metrics"), 1);
+        assert_eq!(count(&db, "audit_log"), 2);
+        assert_eq!(count(&db, "events"), 1);
+        assert_eq!(count(&db, "outbox"), 1);
+    }
+    #[test]
+    fn invalid_settings_do_not_replace_existing_values() {
+        let (mut db, _) = fixture();
+        let mut prefs = Settings {
+            en: "Original".into(),
+            ..Default::default()
+        };
+        system::save(&mut db, &prefs).unwrap();
+        prefs.en = "Invalid".into();
+        prefs.keep = 31;
+        assert!(system::save(&mut db, &prefs).is_err());
+        assert_eq!(system::settings(&db).unwrap().en, "Original");
+        assert_eq!(count(&db, "audit_log"), 1);
+    }
+    #[test]
+    fn report_version_is_bounded_and_absence_means_unknown() {
+        let mut r = sample(1);
+        let mut v = serde_json::to_value(&r).unwrap();
+        v.as_object_mut().unwrap().remove("agent_version");
+        assert_eq!(
+            serde_json::from_value::<lm_core::Report>(v)
+                .unwrap()
+                .agent_version,
+            ""
+        );
+        for bad in ["<bad>".to_string(), "a".repeat(49)] {
+            r.agent_version = bad;
+            assert!(!r.valid());
+        }
+    }
+    #[test]
+    fn audit_failure_rolls_back_the_config_change() {
+        let (mut db, _) = fixture();
+        db.execute_batch(
+            "CREATE TRIGGER fail BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )
+        .unwrap();
+        assert!(system::bulk(&mut db, &[1], Edit::Maintenance(true)).is_err());
+        assert!(!system::assets(&db, now()).unwrap()[0].maintenance);
     }
 }

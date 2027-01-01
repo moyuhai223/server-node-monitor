@@ -524,3 +524,83 @@ code,pre {display:block;white-space:pre-wrap;word-break:break-all;font:13px/1.65
   .plot .axis small {font-size:10px}
   .notice-actions {max-width:100%}
 }
+
+/* System console. Fleet operations work as ordinary forms without JavaScript. */
+.brand {min-width:0;overflow-wrap:anywhere}
+.navlinks {flex-shrink:0}
+.sys-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.sys-grid>.sys-panel {display:flex;flex-direction:column}
+.sys-grid>.sys-panel>form.tools {margin-top:auto;padding-top:16px}
+.system .stats,.system .sys-grid,.version-line,.recent {margin-bottom:18px}
+.system .stat strong {font-size:21px}
+.sys-panel {padding:22px 24px}
+.sys-panel>p,.prune p {color:var(--muted);font-size:13px;line-height:1.75}
+.sys-panel label,.sys-panel input,.sys-panel select {font-size:13px;min-width:0}
+.sys-panel label {color:var(--muted)}
+.sys-panel input[type=checkbox] {accent-color:var(--accent);width:16px;height:16px;vertical-align:middle;flex:none;margin:0 6px 0 0}
+.sys-panel select {border-radius:9px;border:1px solid var(--rule);background:var(--surface);color:var(--ink);min-height:40px;padding:8px 10px}
+.sys-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:19px}
+.auto-backup {display:flex;align-items:center;padding-top:20px}
+.system .tools {gap:10px}
+.backup-info {padding:17px 20px;background:var(--tint);border-radius:11px;margin-top:15px}
+.backup-info span {display:flex;align-items:center;gap:6px;color:var(--green);font-size:13px}
+.backup-info strong,.backup-list code {display:block;margin:7px 0 3px}
+.backup-info strong {font-size:18px}
+.backup-list {margin-top:16px;color:var(--muted);font-size:12px;max-height:220px;overflow:auto}
+.backup-list summary {color:var(--accent);font-weight:550}
+.backup-list div {border-top:1px solid var(--rule);margin-top:10px;padding-top:10px}
+.version-line,.version-line>div,.fleet-filter {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.version-line,.prune {padding:16px 24px;font-size:13px}
+.version-line {justify-content:space-between}
+.version-line span,.audit-log span {color:var(--muted)}
+.version-line .icon {color:var(--accent)}
+.prune summary {color:var(--bad);font-weight:550}
+.audit-log {margin-top:12px}
+.audit-log div {display:grid;grid-template-columns:155px 1fr 1.25fr;gap:15px;padding:12px 0;border-top:1px solid var(--rule);font-size:13px}
+.audit-log b,.fleet-row strong {font-weight:550;color:var(--ink)}
+.security label {display:block;margin-top:16px}
+.fleet-filter {margin:16px 0}
+.fleet-filter select {max-width:100%}
+.fleet-head,.fleet-row {display:grid;align-items:center;gap:14px;grid-template-columns:20px minmax(0,1.8fr) 1fr .55fr .58fr 1.2fr .8fr;padding:14px}
+.fleet-head {background:var(--tint);border-radius:8px}
+.fleet-head small:first-child {grid-column:2}
+.fleet-row {cursor:pointer;border-bottom:1px solid var(--rule)}
+.fleet-row:has(input:checked) {background:var(--soft)}
+.fleet-row small {display:block;margin-top:3px}
+.fleet-row .nc-tag {justify-self:start}
+.order i {display:none;font-style:normal}
+.bulk-bar {display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin-top:18px}
+.bulk-bar label {flex:1;max-width:280px;min-width:125px}
+.bulk-bar select {display:block;width:100%;margin-top:5px}
+.bulk-bar button:disabled {background:var(--track);color:var(--muted);cursor:not-allowed}
+@media(max-width:900px){
+  .sys-grid {grid-template-columns:minmax(0,1fr)}
+  .system .stat strong {font-size:18px}
+  .fleet-head {display:none}
+  .fleet-row {grid-template-columns:20px minmax(0,1fr) minmax(0,1fr) auto;gap:7px 10px;padding:14px 0}
+  .fleet-row input {grid-row:span 2}
+  .order i {display:inline}
+}
+@media(max-width:600px){
+  .sys-panel,.version-line,.prune {padding:16px}
+  .sys-tabs {gap:0;justify-content:space-between;font-size:12px}
+  .sys-fields {gap:14px 10px}
+  .system .stat strong {font-size:16px}
+  .audit-log div {grid-template-columns:1fr 1.2fr;gap:7px 10px}
+  .audit-log small {grid-column:1/-1}
+  .system h2 {font-size:16px}
+  .version-line>div {gap:7px}
+  .fleet-row .nc-tag {font-size:11px}
+  .fleet-row {grid-template-columns:18px minmax(0,1fr) minmax(0,1fr);font-size:12px}
+  .fleet-row input {grid-row:span 3}
+  .fleet-row .version {font-size:11px}
+  .system .tools button {margin-left:0}
+  .notice-actions {width:100%;justify-content:space-between;gap:5px}
+  .notice-actions .notice-link,.notice-actions button {padding:7px 6px}
+  .notice-actions .icon {display:none}
+}
+@media(max-width:380px){
+  .sys-fields {grid-template-columns:minmax(0,1fr)}
+  .auto-backup {padding-top:0}
+  .notice-actions .notice-link,.notice-actions button {font-size:11px;padding:7px 4px}
+}

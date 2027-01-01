@@ -99,4 +99,21 @@ CREATE TABLE IF NOT EXISTS delivery_log (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS delivery_recent ON delivery_log(ts DESC);
 UPDATE OR IGNORE alarm SET kind='流量达到阈值' WHERE kind='流量超过 80%';
+-- Only preferences and operational metadata. Admin credentials live outside SQLite.
+-- Marker only: never put the admin verifier in the database or in a snapshot.
+CREATE TABLE IF NOT EXISTS admin_guard (id INTEGER PRIMARY KEY CHECK(id=1));
+CREATE TABLE IF NOT EXISTS system_settings (
+ id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS node_layout (
+ node INTEGER PRIMARY KEY REFERENCES nodes ON DELETE CASCADE,
+ label TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+ id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_expiry ON audit_log(ts);
+CREATE TABLE IF NOT EXISTS backup_index (
+ name TEXT PRIMARY KEY, ts INTEGER NOT NULL, bytes INTEGER NOT NULL, automatic INTEGER NOT NULL
+) WITHOUT ROWID;
 PRAGMA user_version = 1;

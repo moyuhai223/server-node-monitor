@@ -6,7 +6,9 @@ mod geo;
 mod http;
 mod notifications;
 mod quality;
+mod snapshots;
 mod store;
+mod system;
 #[cfg(test)]
 mod tests;
 use anyhow::{Context, bail, ensure};
@@ -58,12 +60,6 @@ impl IntoResponse for Error {
 fn now() -> i64 {
     Utc::now().timestamp()
 }
-fn brand(h: &axum::http::HeaderMap) -> &'static str {
-    match h.get("accept-language").and_then(|v| v.to_str().ok()) {
-        Some(v) if !v.to_ascii_lowercase().starts_with("zh") => "Lightning Monitor",
-        _ => "闪电监控",
-    }
-}
 fn admin_secret() -> anyhow::Result<String> {
     let raw = match env::var("LM_ADMIN_FILE") {
         Ok(f) => std::fs::read_to_string(f)?,
@@ -92,6 +88,11 @@ fn check_db(path: &Path) -> anyhow::Result<rusqlite::Connection> {
     Ok(db)
 }
 fn backup(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    copy_verified(src, dest)?;
+    println!("verified: {}", dest.display());
+    Ok(())
+}
+fn copy_verified(src: &Path, dest: &Path) -> anyhow::Result<()> {
     let db = check_db(src)?;
     ensure!(!dest.exists(), "destination must be new");
     let mut opts = std::fs::OpenOptions::new();
@@ -102,10 +103,16 @@ fn backup(src: &Path, dest: &Path) -> anyhow::Result<()> {
         opts.mode(0o600);
     }
     drop(opts.open(dest)?);
-    db.backup("main", dest, None)?;
-    check_db(dest)?;
-    println!("verified: {}", dest.display());
-    Ok(())
+    // Only clean up after create_new succeeded. Never remove a pre-existing file.
+    let result = (|| -> anyhow::Result<()> {
+        db.backup("main", dest, None)?;
+        check_db(dest)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
 }
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -124,7 +131,16 @@ async fn main() -> anyhow::Result<()> {
             return Ok(());
         }
         Some("backup") if args.len() == 2 => return backup(&path, Path::new(&args[1])),
-        Some("restore") if args.len() == 2 => return backup(Path::new(&args[1]), &path),
+        Some("restore") if args.len() == 2 => {
+            copy_verified(Path::new(&args[1]), &path)?;
+            // Snapshot files belong to the old database directory, not this new installation.
+            let db = rusqlite::Connection::open(&path)?;
+            if db.table_exists(None, "backup_index")? {
+                db.execute("DELETE FROM backup_index", [])?;
+            }
+            println!("verified: {}", path.display());
+            return Ok(());
+        }
         Some("--help") => {
             println!(
                 "lightning-master [keygen|backup NEW_PATH|restore SNAPSHOT|--version]\nLM_DB, LM_LISTEN, optional LM_GEOIP_DB, LM_ADMIN_FILE or LM_ADMIN_KEY; TLS reverse proxy required for remote access"
@@ -154,13 +170,27 @@ async fn main() -> anyhow::Result<()> {
     }
     let geo_path = env::var_os("LM_GEOIP_DB").map(PathBuf::from);
     let locator = geo::Locator::open(geo_path.as_deref())?;
+    let files = snapshots::Service::new(&path);
     let db = store::Store::open(&path)?;
+    let required = db
+        .call(|db| {
+            Ok(
+                db.query_row("SELECT EXISTS(SELECT 1 FROM admin_guard)", [], |r| {
+                    r.get::<_, bool>(0)
+                })?,
+            )
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("cannot read admin state"))?;
+    let credential = files.credential(&key, required)?;
     let channels = alerts::Channels::load()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    files.schedule(db.clone());
     let app = http::router(
         db.clone(),
         locator,
-        &key,
+        credential,
+        files,
         channels.enabled(),
         env::var("LM_LOCAL_HTTP").as_deref() != Ok("1"),
     );

@@ -1,5 +1,6 @@
 mod notify;
-use crate::{Error, Result, auth, brand, geo::Locator, now, store};
+mod ops;
+use crate::{Error, Result, auth, geo::Locator, now, snapshots, store, system};
 use axum::{
     Form, Json, Router,
     body::Bytes,
@@ -27,6 +28,7 @@ use tokio_stream::{StreamExt, wrappers::WatchStream};
 #[derive(Clone)]
 struct App {
     db: store::Store,
+    files: snapshots::Service,
     locator: Locator,
     channels: Vec<&'static str>,
     sessions: Arc<auth::Sessions>,
@@ -45,7 +47,8 @@ impl App {
 pub fn router(
     db: store::Store,
     locator: Locator,
-    admin: &str,
+    admin: [u8; 32],
+    files: snapshots::Service,
     channels: Vec<&'static str>,
     secure: bool,
 ) -> Router {
@@ -79,6 +82,7 @@ pub fn router(
     });
     let app = App {
         db,
+        files,
         locator,
         channels,
         sessions: Arc::new(auth::Sessions::new(admin)),
@@ -117,13 +121,17 @@ pub fn router(
         .route("/api/v2/nodes/{id}/history", get(history))
         .route("/api/v2/nodes/{id}/quality", get(quality))
         .route(REPORT_PATH, post(report))
-        .route(
-            "/login",
-            get(|h: HeaderMap| async move { Html(lm_web::login(brand(&h))) }).post(login),
-        )
+        .route("/login", get(login_page).post(login))
         .route("/logout", post(logout))
         .route("/admin", get(admin_page))
         .route("/admin/analytics", get(analytics))
+        .route("/admin/system", get(ops::page))
+        .route("/admin/system/settings", post(ops::settings))
+        .route("/admin/system/bulk", post(ops::bulk))
+        .route("/admin/system/export", post(ops::export))
+        .route("/admin/system/backup", post(ops::backup))
+        .route("/admin/system/prune", post(ops::prune))
+        .route("/admin/system/key", post(ops::key))
         .route("/admin/notifications", get(notify::page))
         .route("/admin/notifications/rules", post(notify::save))
         .route("/admin/notifications/channel", post(notify::toggle))
@@ -153,11 +161,28 @@ async fn protect(req: Request, next: Next) -> Response {
     }
     response
 }
+fn english(h: &HeaderMap) -> bool {
+    h.get("accept-language")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|s| !s.to_ascii_lowercase().starts_with("zh"))
+}
+async fn brand(db: &store::Store, h: &HeaderMap) -> Result<String> {
+    let en = english(h);
+    db.call(move |db| Ok(system::settings(db)?.brand(en).to_owned()))
+        .await
+}
+async fn login_page(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
+    Ok(Html(lm_web::login(&brand(&s.db, &h).await?)))
+}
 async fn home(State(s): State<App>, h: HeaderMap) -> Result<Html<String>> {
     let nodes =
         s.db.call(move |db| store::public(db, now(), &s.locator))
             .await?;
-    Ok(Html(lm_web::dashboard(brand(&h), &nodes, now())))
+    Ok(Html(lm_web::dashboard(
+        &brand(&s.db, &h).await?,
+        &nodes,
+        now(),
+    )))
 }
 async fn public(State(s): State<App>) -> Result<Json<Vec<lm_core::PublicNode>>> {
     Ok(Json(
@@ -232,7 +257,10 @@ async fn analytics(
     let data =
         s.db.call(move |db| crate::analytics::dashboard(db, q.node, now()))
             .await?;
-    Ok(Html(lm_web::analytics_page(brand(&h), data.as_ref())))
+    Ok(Html(lm_web::analytics_page(
+        &brand(&s.db, &h).await?,
+        data.as_ref(),
+    )))
 }
 async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Result<Html<String>> {
     let days = q.days.unwrap_or(1);
@@ -253,7 +281,7 @@ async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Re
         })
         .await?;
     Ok(Html(lm_web::detail(
-        brand(&h),
+        &brand(&s.db, &h).await?,
         &node,
         &p,
         &routes,
@@ -300,7 +328,17 @@ struct Login {
     secret: String,
 }
 async fn login(State(s): State<App>, Form(f): Form<Login>) -> Result<impl IntoResponse> {
-    let key = s.sessions.login(f.secret.trim())?;
+    let login = s.sessions.login(f.secret.trim());
+    if !matches!(login, Err(Error::Busy)) {
+        let action = if login.is_ok() {
+            "登录成功"
+        } else {
+            "登录失败"
+        };
+        s.db.call(move |db| system::audit(db, action, "管理中心"))
+            .await?;
+    }
+    let key = login?;
     Ok((
         [(header::SET_COOKIE, s.cookie(&key, 28800))],
         Redirect::to("/admin"),
@@ -319,6 +357,8 @@ async fn logout(
 ) -> Result<impl IntoResponse> {
     s.sessions.check(&h, &f.csrf)?;
     s.sessions.logout(&h)?;
+    s.db.call(|db| system::audit(db, "退出登录", "管理中心"))
+        .await?;
     Ok(([(header::SET_COOKIE, s.cookie("", 0))], Redirect::to("/")))
 }
 async fn admin_page(State(s): State<App>, h: HeaderMap) -> Result<Response> {
@@ -331,7 +371,14 @@ async fn admin_page(State(s): State<App>, h: HeaderMap) -> Result<Response> {
     for node in &mut n {
         s.locator.apply(node);
     }
-    Ok(Html(lm_web::admin(brand(&h), &n, &e, &csrf, s.locator.ready())).into_response())
+    Ok(Html(lm_web::admin(
+        &brand(&s.db, &h).await?,
+        &n,
+        &e,
+        &csrf,
+        s.locator.ready(),
+    ))
+    .into_response())
 }
 #[derive(Deserialize)]
 struct Save {
@@ -390,11 +437,22 @@ async fn save(State(s): State<App>, h: HeaderMap, Form(f): Form<Save>) -> Result
         let k = auth::generate();
         let hash = auth::hash(&k);
         let nid =
-            s.db.call(move |db| store::create(db, &c, &hash, now()))
-                .await?;
-        return Ok(Html(lm_web::key_page(brand(&h), &k, nid)).into_response());
+            s.db.call(move |db| {
+                let tx = db.transaction()?;
+                let id = store::create(&tx, &c, &hash, now())?;
+                system::audit(&tx, "创建节点", &format!("节点 #{id}"))?;
+                tx.commit()?;
+                Ok(id)
+            })
+            .await?;
+        return Ok(Html(lm_web::key_page(&brand(&s.db, &h).await?, &k, nid)).into_response());
     }
-    s.db.call(move |db| store::edit(db, id, &c)).await?;
+    s.db.call(move |db| {
+        system::change(db, "编辑节点", &format!("节点 #{id}"), |db| {
+            store::edit(db, id, &c)
+        })
+    })
+    .await?;
     Ok(Redirect::to("/admin").into_response())
 }
 fn confirmed(s: &App, h: &HeaderMap, f: Action) -> Result<i64> {
@@ -405,10 +463,12 @@ fn confirmed(s: &App, h: &HeaderMap, f: Action) -> Result<i64> {
 async fn delete(State(s): State<App>, h: HeaderMap, Form(f): Form<Action>) -> Result<Redirect> {
     let id = confirmed(&s, &h, f)?;
     s.db.call(move |db| {
-        if db.execute("DELETE FROM nodes WHERE id=?", [id])? == 0 {
-            return Err(Error::Missing);
-        }
-        Ok(())
+        system::change(db, "删除节点", &format!("节点 #{id}"), |tx| {
+            if tx.execute("DELETE FROM nodes WHERE id=?", [id])? == 0 {
+                return Err(Error::Missing);
+            }
+            Ok(())
+        })
     })
     .await?;
     Ok(Redirect::to("/admin"))
@@ -417,6 +477,11 @@ async fn rotate(State(s): State<App>, h: HeaderMap, Form(f): Form<Action>) -> Re
     let id = confirmed(&s, &h, f)?;
     let key = auth::generate();
     let digest = auth::hash(&key);
-    s.db.call(move |db| store::rotate(db, id, &digest)).await?;
-    Ok(Html(lm_web::key_page(brand(&h), &key, id)))
+    s.db.call(move |db| {
+        system::change(db, "轮换探针密钥", &format!("节点 #{id}"), |db| {
+            store::rotate(db, id, &digest)
+        })
+    })
+    .await?;
+    Ok(Html(lm_web::key_page(&brand(&s.db, &h).await?, &key, id)))
 }

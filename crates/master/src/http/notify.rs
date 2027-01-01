@@ -42,7 +42,7 @@ pub(super) async fn page(
         _ => "",
     };
     Ok(Html(lm_web::notification_center(
-        brand(&headers),
+        &brand(&s.db, &headers).await?,
         &center,
         &csrf,
         tab,
@@ -127,8 +127,15 @@ pub(super) async fn toggle(
         Some(1) => true,
         _ => return Err(Error::Bad),
     };
-    s.db.call(move |db| notifications::toggle(db, &f.channel, on))
-        .await?;
+    s.db.call(move |db| {
+        crate::system::change(
+            db,
+            if on { "启用渠道" } else { "暂停渠道" },
+            &f.channel,
+            |db| notifications::toggle(db, &f.channel, on),
+        )
+    })
+    .await?;
     Ok(Redirect::to("/admin/notifications?result=updated"))
 }
 pub(super) async fn test(
