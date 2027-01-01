@@ -53,4 +53,26 @@ CREATE TABLE IF NOT EXISTS outbox (
  PRIMARY KEY(event,channel)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS due ON outbox(due);
+-- Channel endpoints and credentials remain in the process environment only.
+CREATE TABLE IF NOT EXISTS channel_prefs (
+ channel TEXT PRIMARY KEY CHECK(channel IN ('hook','telegram')),
+ enabled INTEGER NOT NULL DEFAULT 1, tested INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS alert_rules (
+ node INTEGER PRIMARY KEY REFERENCES nodes ON DELETE CASCADE, data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS event_info (
+ event INTEGER PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+ node INTEGER, kind TEXT NOT NULL, started INTEGER NOT NULL,
+ phase TEXT NOT NULL CHECK(phase IN ('alert','recovery','test')), silent INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS incident_history ON event_info(phase,event);
+CREATE TABLE IF NOT EXISTS delivery_log (
+ event INTEGER NOT NULL REFERENCES events ON DELETE CASCADE,
+ channel TEXT NOT NULL, attempt INTEGER NOT NULL, ts INTEGER NOT NULL,
+ status TEXT NOT NULL, detail TEXT NOT NULL,
+ PRIMARY KEY(event,channel,attempt)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS delivery_recent ON delivery_log(ts DESC);
+UPDATE OR IGNORE alarm SET kind='流量达到阈值' WHERE kind='流量超过 80%';
 PRAGMA user_version = 1;

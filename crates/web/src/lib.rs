@@ -4,8 +4,10 @@ use lm_core::{Point, PublicNode};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod admin;
 mod map;
+mod notifications;
 mod quality;
 pub use admin::*;
+pub use notifications::{NotificationTab, notification_center};
 pub const CSS: &str = include_str!("style.css");
 pub const LIVE: &str = include_str!("live.js");
 

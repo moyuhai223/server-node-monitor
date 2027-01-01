@@ -1,4 +1,5 @@
 //! Wire contract and deterministic rules. No IO, database or UI dependencies.
+pub mod notifications;
 pub mod quality;
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
@@ -247,21 +248,6 @@ pub struct Event {
     pub message: String,
 }
 
-pub fn alerts(n: &Node, now: i64, high_cpu: bool) -> [(&'static str, bool); 4] {
-    let c = &n.config;
-    [
-        ("离线", !n.view.online),
-        ("CPU 持续高负载", n.view.online && high_cpu),
-        (
-            "流量超过 80%",
-            c.quota_gib > 0 && n.traffic >= u64::from(c.quota_gib) * 1_073_741_824 * 8 / 10,
-        ),
-        (
-            "即将到期或已过期",
-            c.expiry().is_some_and(|ts| ts <= now + 7 * 86400),
-        ),
-    ]
-}
 #[cfg(test)]
 mod tests {
     use super::*;

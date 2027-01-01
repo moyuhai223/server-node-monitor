@@ -58,8 +58,8 @@ pub fn edit(db: &Connection, id: i64, c: &Config) -> Result<()> {
         return Err(Error::Bad);
     }
     if db.execute(
-        "UPDATE nodes SET config=? WHERE id=?",
-        params![serde_json::to_string(c)?, id],
+        "UPDATE nodes SET hot_since=CASE WHEN json_extract(config,'$.cpu_limit')=? THEN hot_since END, config=? WHERE id=?",
+        params![c.cpu_limit,serde_json::to_string(c)?, id],
     )? == 0
     {
         return Err(Error::Missing);

@@ -47,12 +47,19 @@ fn states(db: &Connection, id: i64) -> Result<Vec<State>> {
 
 // Three successive bad readings open an incident; three good readings close it.
 // Unknown results, a long pause, or maintenance break a streak, never imply recovery.
-fn streak(previous: i32, outcome: Outcome, jitter: Option<u32>, muted: bool) -> i32 {
+fn streak(
+    previous: i32,
+    outcome: Outcome,
+    jitter: Option<u32>,
+    muted: bool,
+    rules: &lm_core::notifications::Rules,
+) -> i32 {
     if muted || outcome == Outcome::Unavailable {
         return 0;
     }
-    let bad = matches!(outcome, Outcome::Miss | Outcome::Reply(300_000..))
-        || jitter.is_some_and(|v| v >= 100_000);
+    let bad = outcome == Outcome::Miss
+        || matches!(outcome,Outcome::Reply(v) if v>=rules.latency_ms*1000)
+        || jitter.is_some_and(|v| v >= rules.jitter_ms * 1000);
     if bad {
         previous.clamp(0, 2) + 1
     } else {
@@ -61,6 +68,7 @@ fn streak(previous: i32, outcome: Outcome, jitter: Option<u32>, muted: bool) -> 
 }
 
 pub fn record(db: &Transaction<'_>, id: i64, batch: &[Reading], t: i64, muted: bool) -> Result<()> {
+    let rules = crate::notifications::rules(db, id)?;
     let old = states(db, id)?;
     // A batch describes the whole local configuration. Remove obsolete aliases,
     // their history and their cooldowns rather than mixing different destinations.
@@ -88,7 +96,13 @@ pub fn record(db: &Transaction<'_>, id: i64, batch: &[Reading], t: i64, muted: b
         let jitter = latency
             .zip(previous.and_then(|s| s.latency))
             .map(|(a, b)| a.abs_diff(b));
-        let run = streak(previous.map_or(0, |s| s.streak), r.outcome, jitter, muted);
+        let run = streak(
+            previous.map_or(0, |s| s.streak),
+            r.outcome,
+            jitter,
+            muted,
+            &rules,
+        );
         let unavailable = r.outcome == Outcome::Unavailable;
         db.execute("INSERT INTO route_state(node,label,kind,last_at,latency,unavailable,streak) VALUES(?,?,?,?,?,?,?)
             ON CONFLICT(node,label) DO UPDATE SET last_at=excluded.last_at,latency=excluded.latency,

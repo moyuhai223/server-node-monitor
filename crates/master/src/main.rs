@@ -3,6 +3,7 @@ mod alerts;
 mod auth;
 mod geo;
 mod http;
+mod notifications;
 mod quality;
 mod store;
 #[cfg(test)]
@@ -159,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
         db.clone(),
         locator,
         &key,
+        channels.enabled(),
         env::var("LM_LOCAL_HTTP").as_deref() != Ok("1"),
     );
     alerts::start(db, channels);

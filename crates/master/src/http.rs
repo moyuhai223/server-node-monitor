@@ -1,3 +1,4 @@
+mod notify;
 use crate::{Error, Result, auth, brand, geo::Locator, now, store};
 use axum::{
     Form, Json, Router,
@@ -27,6 +28,7 @@ use tokio_stream::{StreamExt, wrappers::WatchStream};
 struct App {
     db: store::Store,
     locator: Locator,
+    channels: Vec<&'static str>,
     sessions: Arc<auth::Sessions>,
     secure: bool,
     trust_proxy: bool,
@@ -40,7 +42,13 @@ impl App {
         )
     }
 }
-pub fn router(db: store::Store, locator: Locator, admin: &str, secure: bool) -> Router {
+pub fn router(
+    db: store::Store,
+    locator: Locator,
+    admin: &str,
+    channels: Vec<&'static str>,
+    secure: bool,
+) -> Router {
     let trust_proxy = std::env::var("LM_TRUST_PROXY").as_deref() == Ok("1");
     // The master only listens on loopback. Disabling proxy trust also disables
     // resolution of previously stored forwarded addresses, not just new reports.
@@ -72,6 +80,7 @@ pub fn router(db: store::Store, locator: Locator, admin: &str, secure: bool) -> 
     let app = App {
         db,
         locator,
+        channels,
         sessions: Arc::new(auth::Sessions::new(admin)),
         secure,
         trust_proxy,
@@ -114,6 +123,10 @@ pub fn router(db: store::Store, locator: Locator, admin: &str, secure: bool) -> 
         )
         .route("/logout", post(logout))
         .route("/admin", get(admin_page))
+        .route("/admin/notifications", get(notify::page))
+        .route("/admin/notifications/rules", post(notify::save))
+        .route("/admin/notifications/channel", post(notify::toggle))
+        .route("/admin/notifications/test", post(notify::test))
         .route("/admin/node/{id}", get(admin_detail))
         .route("/admin/save", post(save))
         .route("/admin/delete", post(delete))

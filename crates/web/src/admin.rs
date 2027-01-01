@@ -4,7 +4,7 @@ use lm_core::{Config, Event, Node, Placement, percent};
 use maud::{Markup, html};
 use std::collections::BTreeMap;
 
-fn csrf(token: &str) -> Markup {
+pub(super) fn csrf(token: &str) -> Markup {
     html! { input type="hidden" name="csrf" value=(token); }
 }
 
@@ -161,6 +161,7 @@ fn asset(n: &Node, token: &str, now: i64) -> Markup {
                     } @else if c.placement == Placement::Auto {"未定位，请检查数据库、可信代理及最新上报地址，或手动指定"}
                     @else {"未展示"}
                 }
+                a href=(format!("/admin/notifications?tab=rules&node={}",n.view.id)) { "告警规则与静默时段 →" }
                 (controls(n,token))
             }
         }
@@ -187,7 +188,10 @@ pub fn admin(
     let view = html! {
         div.line.pagehead {
             h1 {"管理中心"}
-            form method="post" action="/logout" { (csrf(token)) button.secondary { (icon("exit")) "退出" } }
+            div.notice-actions {
+                a.notice-link href="/admin/notifications" {(icon("bell")) "通知中心"}
+                form method="post" action="/logout" { (csrf(token)) button.secondary { (icon("exit")) "退出" } }
+            }
         }
         section.stats {
             @for (i,t,v) in [("server","全部节点",nodes.len()),("warn","离线节点",offline),("calendar","已到期或 7 日内到期",due)] {

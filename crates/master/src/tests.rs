@@ -180,7 +180,7 @@ async fn actual_http_report_and_public_snapshot() {
     })
     .await
     .unwrap();
-    let app = http::router(db, geo::Locator::default(), &auth::generate(), true);
+    let app = http::router(db, geo::Locator::default(), &auth::generate(), vec![], true);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
@@ -459,5 +459,128 @@ mod quality_tests {
         store::edit(&db, 1, &c).unwrap();
         send(&mut db, t + 230, 6, Miss);
         assert!(quality::alerts(&db, 1, t + 230).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+    use lm_core::{
+        notifications::{CHANNELS, Rules},
+        quality::{Kind, Outcome, Reading},
+    };
+    #[test]
+    fn independent_rules_and_channel_scoping() {
+        let (mut db, c) = fixture();
+        let t = now();
+        store::create(&db, &c, b"other", t - 90).unwrap();
+        let rules = Rules {
+            offline_seconds: 180,
+            telegram: false,
+            ..Rules::default()
+        };
+        notifications::save(&mut db, 1, 75, &rules).unwrap();
+        alerts::evaluate(&mut db, t, &CHANNELS).unwrap();
+        let view = notifications::center(&db, &CHANNELS, t).unwrap();
+        assert_eq!(view.active.len(), 1);
+        assert_eq!(view.pending, 2);
+        assert_eq!((view.nodes[0].cpu_limit, view.nodes[1].cpu_limit), (75, 90));
+        assert_eq!(notifications::rules(&db, 2).unwrap(), Rules::default());
+        let invalid = Rules {
+            jitter_ms: 0,
+            ..rules.clone()
+        };
+        assert!(notifications::save(&mut db, 1, 55, &invalid).is_err());
+        assert_eq!(store::nodes(&db, t).unwrap()[0].config.cpu_limit, 75);
+        assert_eq!(notifications::rules(&db, 1).unwrap(), rules);
+        alerts::evaluate(&mut db, t + 91, &CHANNELS).unwrap();
+        assert_eq!(count(&db, "outbox"), 3);
+        db.execute("DELETE FROM nodes WHERE id=1", []).unwrap();
+        assert_eq!(count(&db, "alert_rules"), 0);
+    }
+    #[test]
+    fn route_threshold_reset_and_no_early_cpu_recovery() {
+        let (mut db, _) = fixture();
+        let t = now();
+        let mut r = Rules {
+            cpu_seconds: 10,
+            latency_ms: 50,
+            ..Rules::default()
+        };
+        notifications::save(&mut db, 1, 40, &r).unwrap();
+        for i in 0..5 {
+            if i == 2 {
+                r.latency_ms = 60;
+                notifications::save(&mut db, 1, 40, &r).unwrap();
+            }
+            let mut v = sample(i + 1);
+            v.routes = Some(vec![Reading {
+                label: "Local".into(),
+                kind: Kind::Tcp,
+                outcome: Outcome::Reply(70_000),
+            }]);
+            let when = t + i as i64 * 10;
+            store::receive(&mut db, b"key", v, String::new(), when * 1000).unwrap();
+            alerts::evaluate(&mut db, when, &CHANNELS).unwrap();
+            assert_eq!(count(&db, "events"), u32::from(i >= 1) + u32::from(i == 4));
+        }
+        alerts::evaluate(&mut db, t + 100, &CHANNELS).unwrap();
+        assert!(
+            notifications::center(&db, &CHANNELS, t + 100)
+                .unwrap()
+                .recovered
+                .is_empty()
+        );
+        notifications::save(&mut db, 1, 60, &r).unwrap();
+        assert_eq!(store::nodes(&db, t + 100).unwrap()[0].hot_since, None);
+    }
+    #[test]
+    fn quiet_suppresses_only_outbound_and_persists_duration() {
+        let (mut db, _) = fixture();
+        let t = now() / 86400 * 86400 + 86400 + 3600;
+        let policy = Rules {
+            quiet: Some((1380, 360)),
+            ..Rules::default()
+        };
+        notifications::save(&mut db, 1, 90, &policy).unwrap();
+        alerts::evaluate(&mut db, t, &CHANNELS).unwrap();
+        store::receive(&mut db, b"key", sample(1), String::new(), (t + 18) * 1000).unwrap();
+        alerts::evaluate(&mut db, t + 18, &CHANNELS).unwrap();
+        let view = notifications::center(&db, &CHANNELS, t + 18).unwrap();
+        assert_eq!(
+            (count(&db, "events"), view.pending, view.recovered_today),
+            (2, 0, 1)
+        );
+        let record = &view.recovered[0];
+        assert!(record.silent);
+        assert_eq!(record.ended, Some(record.started + 18));
+    }
+    #[test]
+    fn thresholds_can_be_customized_without_false_recovery() {
+        let (db, mut c) = fixture();
+        let t = now();
+        c.quota_gib = 1;
+        c.expires = chrono::DateTime::from_timestamp(t + 10 * 86400, 0)
+            .unwrap()
+            .format("%Y-%m-%d")
+            .to_string();
+        store::edit(&db, 1, &c).unwrap();
+        let mut n = store::nodes(&db, t).unwrap().remove(0);
+        n.traffic = 536_870_912;
+        let r = Rules {
+            traffic_pct: 50,
+            expiry_days: 12,
+            offline_seconds: 120,
+            ..Rules::default()
+        };
+        let checks = r.conditions(&n, t);
+        assert_eq!(checks[0].1, None);
+        for i in [2, 3] {
+            assert_eq!(checks[i].1, Some(true));
+            assert_eq!(Rules::default().conditions(&n, t)[i].1, Some(false));
+        }
+        assert_eq!(r.conditions(&n, t + 31)[0].1, Some(true));
+        n.traffic -= 1;
+        assert_eq!(r.conditions(&n, t)[2].1, Some(false));
     }
 }

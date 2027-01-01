@@ -27,6 +27,33 @@
       return mark;
     }
     group('mode', root.dataset.theme, v => { root.dataset.theme = v; remember('theme', v); });
+    const rules = document.querySelector('form.nc-edit');
+    if (rules) {
+      const start = rules.elements.quiet_start;
+      const end = rules.elements.quiet_end;
+      const validate = () => {
+        start.required = !!end.value;
+        end.required = !!start.value;
+        end.setCustomValidity(start.value && start.value === end.value ? '开始和结束时间不能相同' : '');
+      };
+      rules.addEventListener('input', validate);
+      validate();
+    }
+    for (const button of document.querySelectorAll('button[data-retest]')) {
+      const seconds = button.querySelector('span');
+      const deadline = Date.now() + Number(seconds.textContent) * 1000;
+      const tick = () => {
+        const left = Math.ceil((deadline - Date.now()) / 1000);
+        if (left > 0) {
+          button.textContent = `${left} 秒后可重测`;
+          window.setTimeout(tick, 1000);
+        } else {
+          button.textContent = '发送测试';
+          button.disabled = false;
+        }
+      };
+      tick();
+    }
     const query = byId('query');
     if (!query) return;
     for (const select of document.querySelectorAll('select[name=map_mode]')) {
