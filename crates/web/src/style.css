@@ -333,3 +333,46 @@ code,pre {display:block;white-space:pre-wrap;word-break:break-all;font:13px/1.65
   .dot {r:32px;stroke-width:10}
   .halo {r:52px}
 }
+
+/* Per-route quality and network history. Native disclosures work without JS. */
+.quality {margin:16px 0 12px;display:grid;gap:10px}
+.route {min-width:0;border:1px solid var(--rule);border-radius:12px}
+.route[open] {border-color:color-mix(in srgb,var(--accent) 32%,var(--rule))}
+.route summary {display:grid;align-items:center;grid-template-columns:minmax(0,2fr) repeat(4,minmax(0,1fr)) auto;gap:14px;padding:15px 20px;list-style:none;border-radius:11px}
+.route summary::-webkit-details-marker {display:none}
+.route summary:hover,.route[open] summary {background:var(--tint)}
+.route[open] summary {border-radius:11px 11px 0 0;border-bottom:1px solid var(--rule)}
+.route summary b {display:block;margin-top:3px;font-size:15px}
+.route summary .icon {color:var(--muted)}
+.route[open] summary .icon {transform:rotate(180deg);color:var(--accent)}
+.route-name {display:flex;align-items:center;gap:12px;font-size:15px;min-width:0}
+.protocol {font-size:11px;line-height:23px;border-radius:6px;letter-spacing:.04em;color:var(--accent);background:var(--soft);padding:0 8px;font-weight:700}
+.route-body {padding:17px 21px}
+.qmeta {gap:5px}
+.quality-key {gap:18px;flex-wrap:wrap;margin:17px 0 24px}
+.quality-key span:last-child:before {background:var(--bad)}
+.qplot {display:grid;grid-template-columns:40px minmax(0,1fr);gap:24px 12px;padding-right:4px}
+.qplot svg {display:block;width:100%;overflow:visible;border-bottom:1px solid var(--rule);border-top:1px solid var(--rule)}
+.qtrend {height:clamp(128px,15vw,184px);background:repeating-linear-gradient(0deg,var(--rule),transparent 1px,transparent 25%)}
+.qtrend path {fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.qfail {height:43px;background:var(--tint)}
+.qfail line {stroke:var(--bad);stroke-width:3;vector-effect:non-scaling-stroke}
+.qnote {display:block;line-height:1.7}
+.resources {border-top:1px solid var(--rule);margin-top:24px;padding-top:22px}
+@media(max-width:760px) {
+  .route summary {grid-template-columns:repeat(4,minmax(0,1fr));padding:14px;gap:10px 6px}
+  .route summary .icon {grid-area:1/4;justify-self:end}
+  .route-name {grid-column:1/4}
+  .route summary b {font-size:13px}
+  .route-body {padding:13px 14px}
+  .qplot {gap:22px 9px;grid-template-columns:33px minmax(0,1fr)}
+  .qplot .axis small,.quality-key {font-size:11px}
+  .quality-key {gap:8px 12px}
+}
+@media(max-width:480px){
+  .route summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .route summary .icon {grid-area:1/2}
+  .route-name {grid-area:1/1/2/3;padding-right:25px}
+  .route-body .scale {gap:2px}
+  .route-body .scale small {font-size:10px}
+}

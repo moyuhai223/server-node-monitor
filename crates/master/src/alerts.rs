@@ -104,7 +104,15 @@ pub fn evaluate(db: &mut Connection, t: i64, channels: &[&str]) -> Result<()> {
         }
         let id = n.view.id;
         let high = n.hot_since.is_some_and(|start| t - start >= 60);
-        for (kind, active) in alerts(&n, t, high) {
+        let lines = if n.view.online {
+            crate::quality::alerts(&tx, id, t)?
+        } else {
+            vec![]
+        };
+        for (kind, active) in alerts(&n, t, high)
+            .into_iter()
+            .chain(lines.iter().map(|(name, state)| (name.as_str(), *state)))
+        {
             if kind == "离线" && t - n.created <= lm_core::OFFLINE_SECS {
                 continue;
             }

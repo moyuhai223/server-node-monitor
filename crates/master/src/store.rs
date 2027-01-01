@@ -114,6 +114,9 @@ pub fn receive(db: &mut Connection, key: &[u8], r: Report, peer: String, ms: i64
     } else {
         (0, 0)
     };
+    if let Some(batch) = &r.routes {
+        crate::quality::record(&tx, id, batch, t, c.maintenance)?;
+    }
     let dt = (ms - prev_ms).max(1) as u64;
     let rate = |v: u64| v.saturating_mul(1000) / dt;
     let period = cycle(t, c.reset_day);
@@ -211,12 +214,13 @@ pub fn public(db: &Connection, t: i64, locator: &crate::geo::Locator) -> Result<
         })
         .collect())
 }
-pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec<Point>> {
+pub fn window(db: &Connection, id: i64, days: i64, private: bool) -> Result<(i64, bool)> {
     let conf: String = db
         .query_row("SELECT config FROM nodes WHERE id=?", [id], |r| r.get(0))
         .optional()?
         .ok_or(Error::Missing)?;
-    if !private && !serde_json::from_str::<Config>(&conf)?.public {
+    let config = serde_json::from_str::<Config>(&conf)?;
+    if !private && !config.public {
         return Err(Error::Missing);
     }
     let span = match days {
@@ -225,6 +229,10 @@ pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec
         30 => 86400,
         _ => return Err(Error::Bad),
     };
+    Ok((span, config.maintenance))
+}
+pub fn history(db: &Connection, id: i64, days: i64, private: bool) -> Result<Vec<Point>> {
+    let (span, _) = window(db, id, days, private)?;
     let mut stmt = db.prepare(
         "SELECT (ts/?1)*?1 AS bucket, sum(cpu)/sum(samples), sum(memory)/sum(samples),
          sum(rx), sum(tx) FROM metrics WHERE node=?2 AND ts>=?3 GROUP BY bucket ORDER BY bucket",
@@ -245,6 +253,7 @@ pub fn compact(db: &mut Connection, t: i64) -> Result<()> {
     let tx = db.transaction()?;
     for (src, dest, age) in [(60, 3600, 86400), (3600, 86400, 7 * 86400)] {
         let before = (t - age) / dest * dest;
+        crate::quality::compact(&tx, src, dest, before)?;
         tx.execute(
             "INSERT INTO metrics SELECT node,(ts/?1)*?1,?1,SUM(cpu),SUM(memory),
              SUM(rx),SUM(tx),SUM(samples) FROM metrics WHERE span=?2 AND ts<?3 GROUP BY node,ts/?1",
@@ -257,6 +266,7 @@ pub fn compact(db: &mut Connection, t: i64) -> Result<()> {
     }
     for sql in [
         "DELETE FROM metrics WHERE ts<?",
+        "DELETE FROM route_samples WHERE ts<?",
         "DELETE FROM events WHERE ts<?",
     ] {
         tx.execute(sql, [t - 30 * 86400])?;

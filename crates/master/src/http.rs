@@ -106,6 +106,7 @@ pub fn router(db: store::Store, locator: Locator, admin: &str, secure: bool) -> 
         )
         .route("/api/v2/nodes", get(public))
         .route("/api/v2/nodes/{id}/history", get(history))
+        .route("/api/v2/nodes/{id}/quality", get(quality))
         .route(REPORT_PATH, post(report))
         .route(
             "/login",
@@ -177,6 +178,16 @@ async fn history(
             .await?,
     ))
 }
+async fn quality(
+    State(s): State<App>,
+    Path(id): Path<i64>,
+    Query(q): Query<Range>,
+) -> Result<Json<Vec<lm_core::quality::RouteHistory>>> {
+    Ok(Json(
+        s.db.call(move |db| crate::quality::history(db, id, q.days.unwrap_or(1), false))
+            .await?,
+    ))
+}
 async fn detail(
     State(s): State<App>,
     Path(id): Path<i64>,
@@ -196,7 +207,7 @@ async fn admin_detail(
 }
 async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Result<Html<String>> {
     let days = q.days.unwrap_or(1);
-    let (node, p) =
+    let (node, p, routes) =
         s.db.call(move |db| {
             let p = store::history(db, id, days, private)?;
             let mut n = store::nodes(db, now())?
@@ -204,10 +215,17 @@ async fn node_page(s: App, id: i64, q: Range, h: HeaderMap, private: bool) -> Re
                 .find(|n| n.view.id == id)
                 .ok_or(Error::Missing)?;
             s.locator.apply(&mut n);
-            Ok((n.view, p))
+            Ok((n.view, p, crate::quality::history(db, id, days, private)?))
         })
         .await?;
-    Ok(Html(lm_web::detail(brand(&h), &node, &p, days, private)))
+    Ok(Html(lm_web::detail(
+        brand(&h),
+        &node,
+        &p,
+        &routes,
+        days,
+        private,
+    )))
 }
 async fn report(
     State(s): State<App>,

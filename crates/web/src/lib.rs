@@ -4,6 +4,7 @@ use lm_core::{Point, PublicNode};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 mod admin;
 mod map;
+mod quality;
 pub use admin::*;
 pub const CSS: &str = include_str!("style.css");
 pub const LIVE: &str = include_str!("live.js");
@@ -228,7 +229,14 @@ pub fn dashboard(brand: &str, nodes: &[PublicNode], now: i64) -> String {
     )
 }
 
-pub fn detail(brand: &str, n: &PublicNode, p: &[Point], days: i64, private: bool) -> String {
+pub fn detail(
+    brand: &str,
+    n: &PublicNode,
+    p: &[Point],
+    routes: &[lm_core::quality::RouteHistory],
+    days: i64,
+    private: bool,
+) -> String {
     let base = if private { "/admin/node" } else { "/node" };
     let line = |cpu: bool| {
         p.iter()
@@ -249,13 +257,15 @@ pub fn detail(brand: &str, n: &PublicNode, p: &[Point], days: i64, private: bool
             section.panel.detail { (metrics(n)) }
             section.panel.history {
                 div.line {
-                    h2 { "历史趋势" }
+                    h2 { @if routes.is_empty() { "历史趋势" } @else { "网络质量" } }
                     div.links {
                         @for d in [1,7,30] {
                             a.selected[d==days] href=(format!("{base}/{}?days={d}",n.id)) { (d) " 天" }
                         }
                     }
                 }
+                @if !routes.is_empty() { (quality::panel(routes,days)) }
+                @if !routes.is_empty() { h2.resources { "资源趋势" } }
                 @if p.is_empty() { p { "暂无历史数据" } }
                 @else {
                     div.legend {span {"CPU 使用率"} span {"内存使用率"}}
@@ -358,7 +368,7 @@ mod tests {
             rx: 0,
             tx: 0,
         };
-        let out = detail("test", &n, &[point], 1, true);
+        let out = detail("test", &n, &[point], &[], 1, true);
         assert!(out.contains("/admin/node/7?days=7") && out.contains("<circle"));
         assert!(!out.contains("NaN"));
     }

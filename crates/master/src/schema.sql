@@ -24,6 +24,21 @@ CREATE TABLE IF NOT EXISTS metrics (
  PRIMARY KEY(node,span,ts)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS metrics_expiry ON metrics(span,ts);
+-- Destination addresses never enter the quality tables. Each label has exactly one active protocol.
+CREATE TABLE IF NOT EXISTS route_state (
+ node INTEGER NOT NULL REFERENCES nodes ON DELETE CASCADE,
+ label TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('ICMP','TCP')),
+ last_at INTEGER NOT NULL, latency INTEGER, unavailable INTEGER NOT NULL, streak INTEGER NOT NULL,
+ PRIMARY KEY(node,label)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS route_samples (
+ node INTEGER NOT NULL, label TEXT NOT NULL, span INTEGER NOT NULL, ts INTEGER NOT NULL,
+ sent INTEGER NOT NULL, failed INTEGER NOT NULL, unavailable INTEGER NOT NULL,
+ latency INTEGER NOT NULL, jitter INTEGER NOT NULL, pairs INTEGER NOT NULL,
+ PRIMARY KEY(node,label,span,ts),
+ FOREIGN KEY(node,label) REFERENCES route_state(node,label) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS route_expiry ON route_samples(span,ts);
 CREATE TABLE IF NOT EXISTS alarm (
  node INTEGER NOT NULL REFERENCES nodes ON DELETE CASCADE,
  kind TEXT NOT NULL, active INTEGER NOT NULL, notified INTEGER NOT NULL,

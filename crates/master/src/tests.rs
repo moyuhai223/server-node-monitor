@@ -269,3 +269,195 @@ fn location_is_explicit_coarse_and_revocable() {
         assert!(read()[0].location.is_none());
     }
 }
+
+mod quality_tests {
+    use super::*;
+    use lm_core::quality::{
+        Kind,
+        Outcome::{self, *},
+        Reading,
+    };
+    fn read(label: &str, o: Outcome) -> Reading {
+        Reading {
+            label: label.into(),
+            kind: Kind::Icmp,
+            outcome: o,
+        }
+    }
+    fn send(db: &mut Connection, t: i64, seq: u64, outcome: Outcome) {
+        let mut r = sample(seq);
+        r.routes = Some(vec![read("ISP A", outcome)]);
+        store::receive(db, b"key", r, String::new(), t * 1000).unwrap();
+    }
+    #[test]
+    fn quality_does_not_recount_old_samples_or_measurement_errors() {
+        let (mut db, mut c) = fixture();
+        let t = (now() / 60 - 1) * 60;
+        for (i, v) in [
+            Reply(10_000),
+            Reply(30_000),
+            Miss,
+            Unavailable,
+            Reply(50_000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            send(&mut db, t + i as i64, i as u64 + 1, v);
+        }
+        store::receive(&mut db, b"key", sample(6), String::new(), (t + 5) * 1000).unwrap();
+        let result = quality::history(&db, 1, 1, false).unwrap();
+        let p = &result[0].points[0];
+        assert_eq!(
+            (p.sent, p.failed, p.unavailable, p.jitter_pairs),
+            (4, 1, 1, 1)
+        );
+        assert_eq!(
+            (p.latency_ms, p.jitter_ms, p.failure_pct),
+            (Some(30.), Some(20.), Some(25.))
+        );
+        assert_eq!(result[0].latest, None);
+        assert!(matches!(
+            quality::history(&db, 1, 2, false),
+            Err(Error::Bad)
+        ));
+        c.public = false;
+        store::edit(&db, 1, &c).unwrap();
+        assert!(matches!(
+            quality::history(&db, 1, 1, false),
+            Err(Error::Missing)
+        ));
+        assert_eq!(quality::history(&db, 1, 1, true).unwrap().len(), 1);
+        db.execute("DELETE FROM nodes", []).unwrap();
+        assert_eq!(count(&db, "route_samples"), 0);
+        assert_eq!(count(&db, "route_state"), 0);
+    }
+    #[test]
+    fn quality_rollups_weighted_gaps_and_expiry() {
+        let (mut db, _) = fixture();
+        let t = (now() / 3600 - 48) * 3600;
+        for (i, (d, o)) in [
+            (0, Reply(10_000)),
+            (15, Reply(20_000)),
+            (60, Reply(90_000)),
+            (70, Miss),
+            (300, Unavailable),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            send(&mut db, t + d, i as u64 + 1, o);
+        }
+        for _ in 0..2 {
+            store::compact(&mut db, now()).unwrap();
+        }
+        let history = quality::history(&db, 1, 7, false).unwrap();
+        let p = &history[0].points[0];
+        assert_eq!(history[0].points.len(), 1);
+        assert_eq!(p.latency_ms, Some(40.));
+        assert_eq!(p.jitter_ms, Some(40.));
+        assert_eq!(p.failure_pct, Some(25.));
+        assert_eq!(p.unavailable, 1);
+        store::compact(&mut db, now() + 9 * 86400).unwrap();
+        assert_eq!(
+            quality::history(&db, 1, 30, false).unwrap()[0].totals(),
+            (4, 1, 1)
+        );
+        store::compact(&mut db, now() + 33 * 86400).unwrap();
+        assert_eq!(count(&db, "route_samples"), 0);
+    }
+    #[test]
+    fn quality_streaks_alert_once_then_recover_without_fake_zeros() {
+        let (mut db, _) = fixture();
+        let t = now();
+        for (i, o) in [
+            Miss,
+            Miss,
+            Unavailable,
+            Miss,
+            Miss,
+            Miss,
+            Miss,
+            Reply(10_000),
+            Reply(11_000),
+            Reply(12_000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let when = t + i as i64 * 30;
+            send(&mut db, when, i as u64 + 1, o);
+            for _ in 0..2 {
+                alerts::evaluate(&mut db, when, &["hook"]).unwrap();
+            }
+            assert_eq!(
+                count(&db, "outbox"),
+                if i < 5 {
+                    0
+                } else if i < 9 {
+                    1
+                } else {
+                    2
+                }
+            );
+        }
+        let e = store::events(&db).unwrap();
+        assert!(e.iter().all(|x| x.message.contains("ICMP · ISP A")));
+        assert!(e.iter().any(|x| x.message.contains("恢复")));
+    }
+    #[test]
+    fn quality_edit_switch_and_removal_is_transactional() {
+        let (mut db, _) = fixture();
+        let t = now() - 10;
+        send(&mut db, t, 1, Miss);
+        let mut r = sample(2);
+        let mut tcp = read("ISP A", Reply(42));
+        tcp.kind = Kind::Tcp;
+        r.routes = Some(vec![tcp.clone(), tcp.clone()]);
+        assert!(matches!(
+            store::receive(&mut db, b"key", r.clone(), String::new(), (t + 1) * 1000),
+            Err(Error::Bad)
+        ));
+        r.routes = Some(vec![tcp, read("ISP B", Unavailable)]);
+        let wire = rmp_serde::to_vec(&r).unwrap();
+        assert_eq!(rmp_serde::from_slice::<Report>(&wire).unwrap(), r);
+        store::receive(&mut db, b"key", r.clone(), String::new(), (t + 1) * 1000).unwrap();
+        assert!(matches!(
+            store::receive(&mut db, b"key", r.clone(), String::new(), (t + 2) * 1000),
+            Err(Error::Conflict)
+        ));
+        let h = quality::history(&db, 1, 1, false).unwrap();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].totals(), (1, 0, 0));
+        assert_eq!(h[1].points[0].failure_pct, None);
+        r.seq = 3;
+        r.routes = Some(vec![]);
+        store::receive(&mut db, b"key", r, String::new(), (t + 3) * 1000).unwrap();
+        assert_eq!(count(&db, "route_samples"), 0);
+    }
+    #[test]
+    fn latency_jitter_gaps_and_maintenance() {
+        let (mut db, mut c) = fixture();
+        let t = now();
+        for (i, (d, v)) in [
+            (0, 310000),
+            (30, 350000),
+            (140, 305000),
+            (170, 10000),
+            (200, 129000),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            send(&mut db, t + d, i as u64 + 1, Reply(v));
+            assert_eq!(
+                quality::alerts(&db, 1, t + d).unwrap().len(),
+                usize::from(i == 4)
+            );
+        }
+        c.maintenance = true;
+        store::edit(&db, 1, &c).unwrap();
+        send(&mut db, t + 230, 6, Miss);
+        assert!(quality::alerts(&db, 1, t + 230).unwrap().is_empty());
+    }
+}

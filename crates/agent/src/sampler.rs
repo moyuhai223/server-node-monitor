@@ -88,6 +88,7 @@ impl Sampler {
             uptime: System::uptime(),
             addresses: ips.into_iter().take(64).collect(),
             probe_ms: None,
+            routes: None,
         }
     }
 }

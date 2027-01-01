@@ -1,4 +1,5 @@
 //! Wire contract and deterministic rules. No IO, database or UI dependencies.
+pub mod quality;
 use chrono::{DateTime, Datelike, NaiveDate};
 use serde::{Deserialize, Serialize};
 
@@ -32,10 +33,14 @@ pub struct Report {
     pub uptime: u64,
     pub addresses: Vec<String>,
     pub probe_ms: Option<u32>,
+    /// None: no new batch. Some([]): monitoring explicitly disabled.
+    #[serde(default)]
+    pub routes: Option<Vec<quality::Reading>>,
 }
 impl Report {
     pub fn valid(&self) -> bool {
         self.protocol == PROTOCOL
+            && self.routes.as_deref().is_none_or(quality::valid_batch)
             && self.seq > 0
             && self.boot > 0
             && self.cores > 0

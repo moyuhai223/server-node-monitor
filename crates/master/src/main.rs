@@ -3,6 +3,7 @@ mod alerts;
 mod auth;
 mod geo;
 mod http;
+mod quality;
 mod store;
 #[cfg(test)]
 mod tests;

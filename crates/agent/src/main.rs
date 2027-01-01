@@ -1,4 +1,5 @@
 //! Read-only agent. Destinations and optional TCP health check come only from the local operator.
+mod routes;
 mod sampler;
 use anyhow::{Context, Result, bail, ensure};
 use lm_core::{MAX_REPORT, REPORT_PATH};
@@ -65,7 +66,7 @@ async fn main() -> Result<()> {
         }
         "--help" => {
             println!(
-                "lightning-agent [--sample|--once|--version]\nLM_SERVER, LM_KEY_FILE or LM_AGENT_KEY; optional LM_INTERVAL, LM_INTERFACE, LM_PROXY, LM_TCP_TARGET"
+                "lightning-agent [--sample|--once|--version]\nLM_SERVER, LM_KEY_FILE or LM_AGENT_KEY; optional LM_INTERVAL, LM_INTERFACE, LM_PROXY, LM_TCP_TARGET, LM_ROUTES"
             );
             return Ok(());
         }
@@ -98,6 +99,8 @@ async fn main() -> Result<()> {
     let client = builder.build()?;
     let mut retry = 1;
     let target = env::var("LM_TCP_TARGET").ok();
+    let targets = routes::configured()?;
+    let mut batches = routes::start(targets, mode == "--once");
     let mut tick = 0;
     let mut latency = None;
     let mut seq = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
@@ -114,6 +117,7 @@ async fn main() -> Result<()> {
         }
         tick += 1;
         report.probe_ms = latency;
+        report.routes = batches.take(mode == "--once", retry > 1).await?;
         ensure!(report.valid(), "invalid OS sample");
         let body = rmp_serde::to_vec(&report)?;
         ensure!(body.len() <= MAX_REPORT, "sample too large");
