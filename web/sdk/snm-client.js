@@ -138,7 +138,7 @@ function normalizeProbes(probes) {
 // Localize the stock title only. User-provided titles and subtitles are never translated.
 const stockTitle = '闪电监控';
 const brandName = /^zh(?:-|$)/i.test(globalThis.navigator?.language ?? 'zh') ? stockTitle : 'Lightning Monitor';
-const SITE_DEFAULTS = { title: brandName, subtitle: '', showOs: true, showCountry: true, showProbes: true, showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
+const SITE_DEFAULTS = { title: brandName, subtitle: '', version: '', showOs: true, showCountry: true, showProbes: true, showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
 
 function normalizeLive(l, meta) {
   const cpu = num(l.cpu), mem = num(l.mem), disk = num(l.disk), tUsed = num(l.tUsed), status = num(l.status);
@@ -199,6 +199,7 @@ export function createClient(options = {}) {
     let parsed = {};
     if (site.opts) { try { parsed = JSON.parse(site.opts) || {}; } catch { parsed = {}; } }
     const next = {
+      version: typeof site.version === 'string' ? site.version : '',
       title: site.title === stockTitle ? brandName : site.title ?? state.site.title,
       subtitle: site.subtitle ?? '', showOs: site.showOs ?? site.showSpecs !== false, showCountry: site.showCountry !== false, showProbes: site.showProbes !== false,
       showSpecs: site.showSpecs !== false, showTraffic: site.showTraffic !== false,

@@ -36,6 +36,9 @@ public static class SystemEndpoints
                 queues = new { flushPending = registry.All.Sum(n => n.FlushQueue.Count), notificationsPending = dispatcher.Pending },
             })));
 
+        // The login page has no admin session. Expose only the same short version as the public dashboard.
+        app.MapGet("/api/version", () => Results.Ok(ApiResponse.Ok(new { version = AppInfo.ShortVersion })));
+
         app.MapGet("/healthz", () => Results.Text("ok"));
 
         app.MapGet("/api/health", async (IDbContextFactory<SnmDbContext> dbFactory, GeoIpService geoIp, CancellationToken ct) =>

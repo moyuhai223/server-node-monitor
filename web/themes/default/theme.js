@@ -77,6 +77,7 @@ function header() {
   $('.brand').title = [s.title, s.subtitle].filter(Boolean).join(' · ');
   $('#clock').hidden = o.showClock === false;
   $('footer').hidden = o.showFooter === false;
+  $('[data-app-version]').textContent = s.version ? `v${s.version}` : '';
   const style = document.body.style;
   if (typeof o.accent === 'string' && CSS.supports('color', o.accent))
     style.setProperty('--accent', o.accent);

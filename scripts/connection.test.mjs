@@ -35,6 +35,15 @@ function transport(t) {
 }
 const snapshot = ts => ({ nodes: [], site: { theme: 'default' }, ts });
 
+test('the footer uses the master version, not the SDK or theme version', async t => {
+  const { client, listeners } = transport(t);
+  await client.start();
+  listeners.snapshot({ ...snapshot(1), site: { version: '3.2.1-rc.2', opts: '{"version":"8.8.8"}' } });
+  assert.equal(client.state.site.version, '3.2.1-rc.2');
+  listeners.snapshot(snapshot(2)); // older masters do not send a version
+  assert.equal(client.state.site.version, '');
+});
+
 test('only the stock title follows the browser language across snapshots', async t => {
   const { client, listeners } = transport(t);
   const expected = /^zh(?:-|$)/i.test(globalThis.navigator?.language ?? 'zh') ? '闪电监控' : 'Lightning Monitor';

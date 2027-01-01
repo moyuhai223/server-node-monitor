@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -9,6 +10,21 @@ namespace SNM.Master.Tests;
 
 public class BrandingTests(MasterFactory app) : IClassFixture<MasterFactory>
 {
+    [Fact]
+    public async Task LoginAndPublicDashboardExposeOnlyTheShortMasterVersion()
+    {
+        using var client = app.CreateClient();
+        using var response = await client.GetAsync("/api/version");
+        var data = await MasterFactory.DataAsync(response);
+        var version = Assert.Single(data.EnumerateObject());
+        Assert.Equal("version", version.Name);
+        Assert.Equal(AppInfo.ShortVersion, version.Value.GetString());
+        Assert.DoesNotContain("+", AppInfo.ShortVersion);
+        var builder = app.Services.GetRequiredService<SNM.Master.Runtime.LiveSnapshotBuilder>();
+        Assert.Equal(AppInfo.ShortVersion, builder.PublicSnapshot(DateTime.UtcNow).Site.Version);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/system/info")).StatusCode);
+    }
+
     [Theory]
     [InlineData("Server Node Monitor", "节点状态", "闪电监控", "闪电监控")]
     [InlineData("Server Node Monitor", "North / 华北", "闪电监控", "North / 华北")]

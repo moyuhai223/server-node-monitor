@@ -21,6 +21,7 @@ public sealed class LiveSnapshotBuilder(NodeRegistry registry, SettingsService s
     {
         return new PublicSiteDto
         {
+            Version = AppInfo.ShortVersion,
             Title = s.PublicTitle, Subtitle = s.PublicSubtitle, ShowOs = s.ShowOs, ShowCountry = s.ShowCountry, ShowProbes = s.ShowProbes,
             ShowSpecs = s.ShowSpecs, ShowTraffic = s.ShowTraffic, OfflineTimeoutSec = s.OfflineTimeoutSec,
             Theme = s.Theme, ThemeOptions = s.ThemeOptions,

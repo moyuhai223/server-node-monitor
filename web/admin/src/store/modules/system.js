@@ -5,10 +5,20 @@ import { request } from '@/utils'
 export const useSystemStore = defineStore('system', {
   state: () => ({
     info: null,
+    version: '',
     settings: null,
     loadedAt: 0,
   }),
   actions: {
+    async loadVersion() {
+      if (this.version || this.info?.version)
+        return
+      try {
+        const { data } = await request.get('/version', { needToken: false, needTip: false })
+        this.version = data.version
+      }
+      catch { /* Older masters may not have the version endpoint. */ }
+    },
     async loadInfo(force = false) {
       if (this.info && !force)
         return this.info

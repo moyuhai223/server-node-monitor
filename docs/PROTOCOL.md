@@ -389,6 +389,7 @@ sequenceDiagram
 | Key | 字段 | 类型 | 含义 |
 |---|---|---|---|
 | `title` | `Title` | `string` | 设置 `site.publicTitle` |
+| `version` | `Version` | `string` | 当前 Master 短版本号，不含构建元数据；旧版可能缺省 |
 | `subtitle` | `Subtitle` | `string` | 设置 `site.publicSubtitle` |
 | `showSpecs` | `ShowSpecs` | `bool` | 设置 `public.showSpecs` |
 | `showTraffic` | `ShowTraffic` | `bool` | 设置 `public.showTraffic` |
@@ -996,6 +997,7 @@ public sealed class PublicSiteDto
 {
     [Key("title")] public string Title { get; set; } = "";
     [Key("subtitle")] public string Subtitle { get; set; } = "";
+    [Key("version")] public string Version { get; set; } = "";
     [Key("showSpecs")] public bool ShowSpecs { get; set; }
     [Key("showTraffic")] public bool ShowTraffic { get; set; }
     [Key("offlineSec")] public int OfflineTimeoutSec { get; set; }

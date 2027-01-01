@@ -16,8 +16,15 @@ const { chromium } = require(process.env.SNM_PLAYWRIGHT || 'playwright');
         await page.goto(origin + mount + (id === 'emerald' ? '#/node/1' : ''));
         await page.waitForFunction(() => typeof window.fire === 'function');
         const now = Date.now(), route = { id: 7, kind: 0, name: 'RTT-QA', interval: 10, stream: 1, end: 0, points: [] };
-        const snapshot = (showProbes, r) => page.evaluate(v => fire('snapshot', v), { site: { theme: id, showProbes }, nodes: [{ id: 1, name: 'Probe QA', live: { status: 1, ts: now }, probes: [r] }], ts: now });
+        const snapshot = (showProbes, r) => page.evaluate(v => fire('snapshot', v), { site: { theme: id, version: '3.2.1-rc.2', showProbes }, nodes: [{ id: 1, name: 'Probe QA', live: { status: 1, ts: now }, probes: [r] }], ts: now });
         await snapshot(true, route);
+        const footer = page.locator('footer');
+        await footer.locator('[data-app-version]').filter({ hasText: /^v3\.2\.1-rc\.2$/ }).waitFor();
+        const source = footer.getByRole('link', { name: 'GitHub', exact: true });
+        assert.equal(await source.getAttribute('href'), 'https://github.com/moyuhai223/server-node-monitor');
+        assert.equal(await source.getAttribute('target'), '_blank');
+        assert.equal(await source.getAttribute('rel'), 'noopener noreferrer');
+        console.log('PASS', id, 'runtime version and GitHub link');
         if (id === 'nodeget')
             await page.locator('.node-card,.row-link,[data-id="1"]').first().click();
         await page.getByText('RTT-QA', { exact: true }).first().waitFor();

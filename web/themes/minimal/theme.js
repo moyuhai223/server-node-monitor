@@ -34,6 +34,7 @@ function row(node, now) {
 function renderAll(state) {
   $('title').textContent = state.site.title;
   document.title = state.site.title;
+  document.querySelector('[data-app-version]').textContent = state.site.version ? `v${state.site.version}` : '';
   $('subtitle').textContent = state.site.subtitle;
   $('subtitle').hidden = !state.site.subtitle;
   const now = Date.now();

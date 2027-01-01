@@ -392,6 +392,7 @@ client.on('site', (site) => {
   $('logo').src = options.logo || 'logo.svg';
   $('subtitle').textContent = site.subtitle; $('subtitle').hidden = !site.subtitle;
   $('footer-text').textContent = options.footer || 'Powered by Lightning Monitor';
+  document.querySelector('[data-app-version]').textContent = site.version ? `v${site.version}` : '';
   if (options.defaultView && !localStorage.getItem(VIEW_KEY)) { view = options.defaultView === 'table' ? 'table' : 'cards'; applyView(); }
 });
 client.on('snapshot', () => { renderList(); if (detailId !== null) renderDetail(); });

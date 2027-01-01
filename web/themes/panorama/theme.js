@@ -259,6 +259,7 @@ client.on("probes", (state, id) => {
 client.on("site", (site) => {
   for (const n of client.state.nodes) { const el = cards.get(n.id); if (el) renderProbes(el,n); }
   $("site-title").textContent = site.title;
+  document.querySelector("[data-app-version]").textContent = site.version ? `v${site.version}` : "";
   document.title = site.title + " · 全景监控";
   $("subtitle").textContent = site.subtitle || "实时性能与网络质量，一目了然。";
   const color = site.options?.accent;

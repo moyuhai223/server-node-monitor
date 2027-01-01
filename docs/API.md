@@ -446,6 +446,7 @@ VoceChat 示例：URL 填 `/api/bot/send_to_user/用户ID` 对应的完整地址
 | POST | `/api/settings/geoip/refresh` | JWT | 刷新 GeoIP |
 | GET | `/api/settings/geoip/status` | JWT | GeoIP 状态 |
 | GET | `/api/system/info` | JWT | 系统信息 |
+| GET | `/api/version` | 登录前可用（分域时仅管理域） | 仅 `data.version`，如 `1.3.5`，不含提交哈希；公开大屏通过 `site.version` 获取 |
 | GET | `/healthz`、`/api/health` | 公开 | 健康检查 |
 
 静态与 SPA:`/` → `wwwroot/index.html`(公开大屏);`/admin/*` → `wwwroot/admin/index.html`(history 模式回退,`MapFallbackToFile("/admin/{*path}", "admin/index.html")`);`/api/*` 与 `/hubs/*` 不参与回退,未匹配返回 404 JSON。

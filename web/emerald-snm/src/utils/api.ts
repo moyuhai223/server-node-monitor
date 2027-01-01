@@ -131,7 +131,11 @@ export interface NodeMetricsResponse {
 
 export const client = createClient({ theme: document.documentElement.dataset.snmTheme || 'emerald', historyPoints: 60 })
 export const probesVisible = shallowRef(client.state.site.showProbes !== false)
-client.on('site', (site: { showProbes?: boolean }) => { probesVisible.value = site.showProbes !== false })
+export const masterVersion = shallowRef(client.state.site.version || '')
+client.on('site', (site: { showProbes?: boolean, version?: string }) => {
+  probesVisible.value = site.showProbes !== false
+  masterVersion.value = site.version || ''
+})
 const listeners = new Set<() => void>()
 export function subscribeUpdates(fn: () => void): () => void { listeners.add(fn); return () => { listeners.delete(fn) } }
 for (const name of ['snapshot', 'nodes', 'update', 'probes']) client.on(name, () => { for (const fn of listeners) fn() })

@@ -18,7 +18,8 @@ td.name { font-weight: 600; } td.name .cc { margin-right: 6px; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
 td.empty { text-align: center; color: var(--muted); padding: 40px; }
-footer { padding: 14px 22px; color: var(--muted); font-size: 12px; }
+footer { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 14px 22px; color: var(--muted); font-size: 12px; }
+footer a { color: inherit; text-underline-offset: 3px; }
 @media (max-width: 900px) { th:nth-child(5), td:nth-child(5), th:nth-child(9), td:nth-child(9) { display: none; } }
 
 [data-ping-panel][hidden] { display:none !important }

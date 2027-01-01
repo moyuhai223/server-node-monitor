@@ -105,7 +105,7 @@ const client = createClient({
 ### `state`
 
 ```ts
-state.site   = { title, subtitle, showSpecs, showTraffic, offlineSec, theme, options }   // options = 后台"主题参数"JSON
+state.site   = { title, subtitle, version, showSpecs, showTraffic, offlineSec, theme, options }   // options = 后台"主题参数"JSON
 state.nodes  = Node[]            // 已按 order, id 排序
 state.byId   = Map<id, Node>
 state.connection, state.lastUpdate, state.serverTs, state.sdkVersion

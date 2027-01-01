@@ -663,6 +663,12 @@ h2 {
   border-radius: 10px;
   margin-bottom: 20px;
 }
+footer a {
+  margin-left: 8px;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 footer {
   display: flex;
   justify-content: space-between;
