@@ -1,0 +1,240 @@
+use super::*;
+use lm_core::{Config, PROTOCOL, Report};
+use rusqlite::Connection;
+
+fn fixture() -> (Connection, Config) {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch(include_str!("schema.sql")).unwrap();
+    let c = Config {
+        name: "Osaka".into(),
+        remark: "DO_NOT_EXPOSE".into(),
+        ..Default::default()
+    };
+    store::create(&db, &c, b"key", now() - 90).unwrap();
+    (db, c)
+}
+fn sample(seq: u64) -> Report {
+    Report {
+        boot: 1000,
+        seq,
+        protocol: PROTOCOL,
+        cores: 1,
+        ram: 8192,
+        ram_used: 4096,
+        cpu_pct: 50.,
+        rx: 100 * seq,
+        tx: 10 * seq,
+        addresses: vec!["192.0.2.5".to_string()],
+        ..Default::default()
+    }
+}
+fn count(db: &Connection, table: &str) -> u32 {
+    db.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+#[test]
+fn reports_are_ordered_and_keys_rotate() {
+    let (mut db, _) = fixture();
+    let t = now() * 1000;
+    assert!(matches!(
+        store::receive(&mut db, b"invalid", sample(1), String::new(), t),
+        Err(Error::Unauthorized)
+    ));
+    store::receive(&mut db, b"key", sample(1), String::new(), t).unwrap();
+    assert!(matches!(
+        store::receive(&mut db, b"key", sample(1), String::new(), t + 2000),
+        Err(Error::Conflict)
+    ));
+    store::receive(&mut db, b"key", sample(2), String::new(), t + 2000).unwrap();
+    let n = store::nodes(&db, t / 1000 + 2).unwrap().remove(0);
+    assert_eq!((n.traffic, n.view.down, n.view.up), (110, 50, 5));
+    assert!(!store::public(&db, t / 1000 + 33).unwrap()[0].online);
+    store::rotate(&db, 1, b"new").unwrap();
+    assert!(store::receive(&mut db, b"key", sample(3), String::new(), t + 4000).is_err());
+    store::receive(&mut db, b"new", sample(3), String::new(), t + 4000).unwrap();
+    assert_eq!(store::nodes(&db, t / 1000 + 4).unwrap()[0].traffic, 110);
+}
+#[test]
+fn visibility_applies_to_history() {
+    let (mut db, mut c) = fixture();
+    store::receive(&mut db, b"key", sample(1), "192.0.2.6".into(), now() * 1000).unwrap();
+    let json = serde_json::to_string(&store::public(&db, now()).unwrap()).unwrap();
+    assert!(!json.contains("DO_NOT_EXPOSE"));
+    assert!(!json.contains("192.0.2"));
+    c.public = false;
+    store::edit(&db, 1, &c).unwrap();
+    assert!(store::public(&db, now()).unwrap().is_empty());
+    assert!(matches!(
+        store::history(&db, 1, 1, false),
+        Err(Error::Missing)
+    ));
+    assert_eq!(store::history(&db, 1, 1, true).unwrap().len(), 1);
+    db.execute("DELETE FROM nodes", []).unwrap();
+    assert_eq!(count(&db, "metrics"), 0);
+}
+#[test]
+fn rollups_are_weighted_and_idempotent() {
+    let (mut db, _) = fixture();
+    let t = (now() / 3600 - 48) * 3600;
+    db.execute(
+        "INSERT INTO metrics VALUES (1,?,60,20,40,1,2,1),(1,?,60,160,80,3,4,2)",
+        [t, t + 60],
+    )
+    .unwrap();
+    for _ in 0..2 {
+        store::compact(&mut db, now()).unwrap()
+    }
+    let p = store::history(&db, 1, 7, false).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].cpu, 60.0);
+    assert_eq!(p[0].rx, 4);
+    assert_eq!(p[0].tx, 6);
+    store::compact(&mut db, now() + 32 * 86400).unwrap();
+    assert_eq!(count(&db, "metrics"), 0);
+}
+#[test]
+fn alerts_debounce_recover_and_queue_in_one_transaction() {
+    let (mut db, _) = fixture();
+    let t = now();
+    for offset in [0, 10] {
+        alerts::evaluate(&mut db, t + offset, &["telegram", "hook"]).unwrap();
+    }
+    assert_eq!(count(&db, "events"), 1);
+    assert_eq!(count(&db, "outbox"), 2);
+    store::receive(&mut db, b"key", sample(1), String::new(), (t + 11) * 1000).unwrap();
+    alerts::evaluate(&mut db, t + 11, &["hook"]).unwrap();
+    assert_eq!(count(&db, "events"), 2);
+    assert_eq!(count(&db, "outbox"), 3);
+    alerts::evaluate(&mut db, t + 45, &["hook"]).unwrap();
+    assert_eq!(count(&db, "events"), 2);
+}
+#[test]
+fn maintenance_suppresses_notifications() {
+    let (mut db, mut c) = fixture();
+    c.maintenance = true;
+    store::edit(&db, 1, &c).unwrap();
+    alerts::evaluate(&mut db, now(), &["hook"]).unwrap();
+    assert_eq!(count(&db, "events"), 0);
+}
+#[test]
+fn protocol_roundtrip() {
+    let r = sample(1);
+    let bytes = rmp_serde::to_vec(&r).unwrap();
+    assert_eq!(rmp_serde::from_slice::<Report>(&bytes).unwrap(), r);
+}
+
+#[test]
+fn cooldown_does_not_suppress_other_alarm_types() {
+    let (mut db, mut c) = fixture();
+    let t = now();
+    c.quota_gib = 1;
+    c.expires = "2020-01-01".into();
+    store::edit(&db, 1, &c).unwrap();
+    for i in 0..=4 {
+        let mut r = sample(i + 1);
+        r.cpu_pct = 99.;
+        r.rx = 300_000_000 * i;
+        store::receive(
+            &mut db,
+            b"key",
+            r,
+            String::new(),
+            (t + 15 * i as i64) * 1000,
+        )
+        .unwrap();
+        alerts::evaluate(&mut db, t + 15 * i as i64, &["hook"]).unwrap();
+    }
+    let messages: Vec<_> = store::events(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.message)
+        .collect();
+    assert_eq!(messages.len(), 3);
+    for kind in ["流量", "CPU", "到期"] {
+        assert!(messages.iter().any(|s| s.contains(kind)));
+    }
+}
+
+#[tokio::test]
+async fn actual_http_report_and_public_snapshot() {
+    use std::net::SocketAddr;
+    let db = store::Store::open(std::path::Path::new(":memory:")).unwrap();
+    let key = auth::generate();
+    let digest = auth::hash(&key);
+    db.call(move |db| {
+        store::create(
+            db,
+            &Config {
+                name: "Alpha".into(),
+                remark: "never-publish".into(),
+                ..Config::default()
+            },
+            &digest,
+            now(),
+        )
+    })
+    .await
+    .unwrap();
+    let app = http::router(db, &auth::generate(), true);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let url = format!("{base}{}", lm_core::REPORT_PATH);
+    let payload = rmp_serde::to_vec(&sample(1)).unwrap();
+    for (token, code) in [("invalid", 401), (key.as_str(), 204), (key.as_str(), 409)] {
+        let res = client
+            .post(&url)
+            .header("content-type", "application/msgpack")
+            .bearer_auth(token)
+            .body(payload.clone())
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), code);
+    }
+    let too_big = client
+        .post(&url)
+        .bearer_auth(&key)
+        .body(vec![0; lm_core::MAX_REPORT + 1])
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(too_big.status().as_u16(), 413);
+    let res = client
+        .get(format!("{base}/api/v2/nodes"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    let data = res.text().await.unwrap();
+    assert!(data.contains("Alpha"));
+    assert!(!data.contains("never-publish"));
+    assert!(!data.contains("192.0.2.5"));
+    task.abort();
+}
+
+#[test]
+fn refuses_foreign_database_without_altering_it() {
+    let path = std::env::temp_dir().join(format!("lm-test-{}.db", auth::generate()));
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch("CREATE TABLE unrelated(x); INSERT INTO unrelated VALUES (42);")
+        .unwrap();
+    drop(connection);
+    let before = std::fs::read(&path).unwrap();
+    assert!(store::Store::open(&path).is_err());
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    std::fs::remove_file(path).unwrap();
+}

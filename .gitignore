@@ -1,49 +1,10 @@
-# .NET
-bin/
-obj/
-*.user
-*.suo
-.vs/
-TestResults/
-artifacts/
-publish/
-
-# Runtime state (the source folder src/SNM.Master/Data must stay tracked; git on Windows ignores case)
+/target/
 /data/
-src/SNM.Master/data/snm.db*
-src/SNM.Master/data/geoip/
-src/SNM.Master/data/backups/
-data/dev/
-*.db
-*.db-shm
-*.db-wal
-appsettings.*.local.json
-
-# Node
-node_modules/
-web/**/dist/
-.vite/
-
-# Built web assets are produced by scripts/build-web.sh, not committed
-src/SNM.Master/wwwroot/*
-!src/SNM.Master/wwwroot/.gitkeep
-web/sdk/dist/
-
-# OS / editor
-.DS_Store
-Thumbs.db
+*.db*
+*.sqlite*
+.env*
+*.key
+*.secret
 *.log
-.idea/
-spikes/
-/.local/
-
-# Compiled Emerald theme; built reproducibly from web/emerald-snm by build-web.sh
-/web/themes/emerald/
-
-# Local deployment and bootstrap secrets
-/deploy/docker/.env
-/deploy/docker/data/
-master.env
-agent.env
-.env.local
-.env.*.local
+*.zip
+*.exe

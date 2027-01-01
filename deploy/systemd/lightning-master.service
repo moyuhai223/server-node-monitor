@@ -1,0 +1,31 @@
+[Unit]
+Description=Lightning Monitor Master
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lightning-master
+Group=lightning-master
+StateDirectory=lightning-master
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/lightning-master
+Environment=LM_DB=/var/lib/lightning-master/lightning.db
+Environment=LM_ADMIN_FILE=/etc/lightning/master.key
+EnvironmentFile=-/etc/lightning/master.env
+ExecStart=/usr/local/bin/lightning-master
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

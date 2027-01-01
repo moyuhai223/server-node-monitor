@@ -1,98 +1,76 @@
-# 闪电监控（Lightning Monitor）
+# 闪电监控 · Lightning Monitor
 
-默认站名随浏览器语言显示为「闪电监控」或 **Lightning Monitor**。自定义站名按原文显示。升级无需更改 `snm-master`、`snm-agent`、`SNM_*` 配置、数据目录或现有下载地址。
+**2.0.0-alpha.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
 
-> **v1.3.5 升级提醒**：默认主题已更新为「晴岚」2.0.1。新库需要独立管理员密码；自定义主题默认停用，已有文件保留；远程探针要求可信 HTTPS。升级前请阅读[部署与升级说明](docs/HARDENING.md)。
+## 快速验证
 
-企业级服务器节点监控平台:**.NET 10 Native AOT 探针** + **ASP.NET Core Master(SignalR + MessagePack + EF Core SQLite WAL)** + **vue-naive-admin 管理后台** + **纯静态实时大屏**。需求见 [docs/PRD.md](docs/PRD.md),设计契约见 `docs/{DESIGN,PROTOCOL,API,DATA,DEPLOY,FRONTEND}.md`,实现差异见 [docs/IMPLEMENTATION_NOTES.md](docs/IMPLEMENTATION_NOTES.md)。发行包见 [Releases](https://github.com/moyuhai223/server-node-monitor/releases)(探针 linux-x64 / linux-arm64 / win-x64 / win-arm64,Master linux-x64 / linux-arm64,容器镜像 `ghcr.io/moyuhai223/snm-master`)。
+使用当前 stable Rust、系统链接器和 C 编译器（SQLite 随包静态编译）。Linux 需安装构建工具；Windows 建议 Rust MSVC 和 Visual Studio C++ Build Tools。无需独立前端构建。已下载二进制包的用户直接从相应目录运行，跳过编译。
 
-## 一键安装
-
-### 服务端(Linux x86_64 / aarch64,systemd)
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main/deploy/install-master.sh | bash -s -- --public-url https://m.example.com
+```sh
+cargo build --locked --release --workspace
+cd target/release
 ```
 
-- 下载最新 Release 并校验 sha256,创建 `snm-master` 系统用户,程序装到 `/opt/snm-master`,数据 `/var/lib/snm-master`,配置 `/etc/snm-master/master.env`(0600),注册 systemd 服务并等待 `/healthz`。
-- 默认只监听 `127.0.0.1:5080`;首次安装可交互输入或生成密码，只写入 root 专用环境文件，不在终端打印。
-- 反向代理:加 `--nginx m.example.com` 自动写入 Nginx 站点(HTTP,`/hubs/` 已开 WebSocket),随后 `certbot --nginx -d m.example.com` 上 TLS;用 1Panel 的话在面板里把域名反代到 `127.0.0.1:5080` 并开启 WebSocket。
-- 升级:重跑同一条命令(会先停服务并备份数据库到 `backups/`);状态:`... | bash -s -- status`;卸载:`... | bash -s -- uninstall`(加 `--purge` 连数据一起删)。
-- 数据库恢复：在 **系统设置 → 数据库备份** 检查版本、下载离线恢复脚本；先做只读预检，再停服恢复。操作步骤和自动回滚条件见 [部署指南](docs/DEPLOY.md#v130离线恢复演练)。
-- 其他选项:`--port`、`--listen`、`--data-dir`、`--timezone`、`--version vX.Y.Z`、`--yes`(免交互)、`--dry-run`。容器部署见 [deploy/docker](deploy/docker)。
+Linux 本机初次启动（只在**新目录**生成一次密钥；保管好文件）：
 
-### 探针(被监控的服务器)
-
-方式一(推荐):后台 **节点管理 → 新建节点 → 安装脚本**,复制带专属密钥的一键命令到目标机执行。
-
-方式二(手动传参,Linux):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main/deploy/install-agent.sh | bash -s -- --server https://m.example.com --key snmk_xxxxxxxx
+```sh
+umask 077
+[ -f master.key ] || ./lightning-master keygen > master.key
+LM_ADMIN_FILE=master.key LM_LOCAL_HTTP=1 ./lightning-master
 ```
 
-Windows x64 / ARM64(管理员 PowerShell，安装脚本自动识别操作系统架构；ARM64 需要使用包含 `snm-agent-win-arm64.zip` 的新版 Release):
+Windows PowerShell 本机初次启动：
 
 ```powershell
-$env:SNM_SERVER = 'https://m.example.com'; $env:SNM_KEY = 'snmk_xxxxxxxx'; irm https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main/deploy/install-agent.ps1 | iex
+if (!(Test-Path -LiteralPath .\master.key)) {
+    .\lightning-master.exe keygen | Set-Content -Encoding ascii .\master.key
+}
+$env:LM_ADMIN_FILE = (Resolve-Path .\master.key).Path
+$env:LM_LOCAL_HTTP = '1'
+.\lightning-master.exe
 ```
 
-- 探针以专用用户 `snm-agent` 运行(systemd 加固;Windows 为 SYSTEM 计划任务),只读采集、不监听端口、无远程执行、无自更新。
-- 内网机器经网关代理:`--proxy socks5://10.0.0.1:1080`(Windows:`$env:SNM_PROXY`);指定网卡 `--net-if eth0`;固定版本 `--version v1.0.0`;卸载 `uninstall`(Windows:`$env:SNM_UNINSTALL='1'`)。
-- 第一次在 Linux 上部署时可先 `/opt/snm-agent/snm-agent test` 查看采集到的网卡、挂载点与 IP。
+1. 在本机打开 `http://127.0.0.1:5080/admin`，用 `master.key` 内容登录。管理密钥相当于管理员密码，不要发给探针。Windows 请用 NTFS 权限限制密钥、数据库和备份的访问。
+2. 添加节点，复制**只显示一次**的节点密钥至该主机的 `agent.key`（纯文本，无 BOM）。除非确实要公开，否则取消“大屏公开”。
+3. 在第二个终端运行探针。本机 Linux 示例：`LM_SERVER=http://127.0.0.1:5080 LM_KEY_FILE=agent.key ./lightning-agent`。Windows 示例：
 
-## 目录
-
-```
-src/SNM.Contracts   MessagePack DTO、Hub 常量、AOT 安全的 MessagePack Hub 协议(vendored MIT 代码 + 静态 formatter)
-src/SNM.Agent       探针(Native AOT,Linux x64/arm64 + Windows x64/arm64;只读、不监听、无远程执行、无自更新)
-src/SNM.Master      Master(REST API、三个 SignalR Hub、时序降采样、流量 Delta 计费、告警、Telegram/Webhook、安装脚本)
-web/admin           管理后台(vue-naive-admin 2.x 改造,Vite 8 / Vue 3.5 / Naive UI / ECharts)
-web/sdk             大屏主题 SDK(snm-client.js:连接/状态/历史/格式化,构建后位于 /vendor)
-web/themes/<id>     公开大屏主题(内置 default、minimal;纯 HTML/CSS/JS,可打包上传替换,见 docs/THEMES.md)
-tests/              xunit:契约字节等价、探针解析器、Master 集成(WebApplicationFactory + 真实 Hub 往返)
-deploy/             install-master.sh、install-agent.sh/.ps1(同时是 Master 渲染的模板)、systemd、Nginx、Docker
-.github/workflows   agent-aot(四平台 Native AOT)、master-build(测试 + 发行包 + 多架构镜像)
-scripts/            env.sh / dev.sh / build-web.sh / e2e.sh / ilc-check.sh
+```powershell
+$env:LM_SERVER = 'http://127.0.0.1:5080'
+$env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
+.\lightning-agent.exe --once
+.\lightning-agent.exe
 ```
 
-## 快速开始(开发)
+4. 访问 `/` 检查在线状态、指标和历史趋势。`--once` 仅发送一次；`--sample` 不联网，输出本机指标及地址，请勿公开原始输出。后台修改配置、轮换密钥、删除节点都需当前会话的 CSRF 令牌。轮换后要更新探针并重新启动。
 
-```bash
-source scripts/env.sh                 # ~/.dotnet 下的 .NET 10 SDK
-bash scripts/build-web.sh             # 按锁文件安装并构建后台与大屏
-read -rs -p "开发管理员密码 (12–64 字符): " SNM_ADMIN_PASSWORD; echo
-SNM_ADMIN_PASSWORD="$SNM_ADMIN_PASSWORD" bash scripts/dev.sh  # 仅本机开发
-unset SNM_ADMIN_PASSWORD
+## 原生部署
+
+- Master 只监听回环地址，默认 `127.0.0.1:5080`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
+- Linux 服务样例在 [deploy/systemd](deploy/systemd)。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。
+- Windows 使用两个独立的低权限账户，可通过任务计划程序在开机时启动，设置绝对路径。数据库和密钥放在用户专用目录。当前未提供 Windows 服务包装器。
+
+| 变量 | 说明 |
+|---|---|
+| `LM_ADMIN_FILE` / `LM_ADMIN_KEY` | 管理入口密钥文件优先；用 `lightning-master keygen` 生成 32 字节随机值的十六进制文本。更换管理密钥后重启，旧会话失效。 |
+| `LM_LISTEN` / `LM_DB` | 监听地址和数据库路径，默认 `127.0.0.1:5080`、`data/lightning.db`。单实例独占。 |
+| `LM_TRUST_PROXY` | 默认关闭。仅当可信本机反代每次都覆盖 `X-Real-IP` 时设为 `1`。仅用于后台源地址展示，不参与鉴权。 |
+| `LM_WEBHOOK` | 可选 HTTPS 地址，POST JSON `id` 和 `text`。终端按事件编号去重。 |
+| `LM_TG_TOKEN` / `LM_TG_CHAT` | 可选，需同时配置。凭据只通过本机服务环境传入，不由页面或探针下发。 |
+| `LM_SERVER` | Agent 的 Master 源地址，不带子路径。只允许 HTTPS 或字面量回环 HTTP。 |
+| `LM_KEY_FILE` / `LM_AGENT_KEY` | 节点密钥，文件优先。不要把密钥放在命令行。 |
+| `LM_INTERVAL` / `LM_INTERFACE` | 1–15 秒，默认 2 秒。默认累计非回环接口；多网卡、桥接或虚拟网卡应显式选择单个计费网卡。 |
+| `LM_PROXY` / `LM_TCP_TARGET` | 可选代理、单个授权的 TCP 健康检查目标 `host:port`，仅由探针本机配置。检查每十轮一次，2 秒超时。 |
+
+## 数据与恢复
+
+在与服务相同的 `LM_DB` 设置下运行 `lightning-master backup snapshot.db`。备份会做 SQLite 完整性检查，目标必须不存在。恢复前停服，指定**全新路径**：`LM_DB=restored.db lightning-master restore snapshot.db`；确认成功后修改服务的 `LM_DB` 并重启。保留原文件，回退只需停服并切回原路径。备份包含节点密钥摘要、地址和财务数据，不包含管理员密钥和通知凭据，请分开保管。
+
+## 开发
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 ```
 
-- 后台:`http://127.0.0.1:5080/admin/` · 大屏:`http://127.0.0.1:5080/` · 前端热更新:`cd web/admin && npm run dev`(`http://localhost:3200/admin/`)
-- 测试:`dotnet test ServerNodeMonitor.slnx`;端到端:`bash scripts/e2e.sh`;探针 AOT 门禁:`bash scripts/ilc-check.sh`
-- 发布:`git tag -a vX.Y.Z -m ... && git push origin vX.Y.Z`,GitHub Actions 自动产出探针/Master 发行包与镜像。
-
-## 大屏主题
-
-访客大屏与 Master 解耦:主题只做渲染,数据由 `/vendor/snm-client.js`(SDK)提供。后台 **系统设置 → 大屏主题** 可切换内置主题、填写主题参数；上传 zip 主题包前请[配置独立管理域名](docs/HARDENING.md);主题开发:`scripts/new-theme.sh <id> <名称> [目录]` 生成脚手架,`scripts/pack-theme.sh <目录>` 打包;详见 [docs/THEMES.md](docs/THEMES.md)。
-
-## 延时探测
-
-新增 **Panorama 全景** 主题（卡片/列表、搜索、状态筛选、深浅色、移动端及线路趋势）。在 **系统设置 → 延时探测** 配置节点到指定目标的 ICMP/TCP 测量，再到 **大屏主题** 启用 Panorama。需要同时更新 Master、Web SDK 与参与探测的 Agent；旧 Agent 的性能上报继续兼容。详见 [延时探测使用说明](docs/PROBES.md)。
-
-## 节点国家识别
-
-Master 使用 [ip-location-db 的 server-country](https://github.com/sapics/ip-location-db)
-离线定位库，按服务端捕获的探针连接 IP 查询国家。后台 **系统设置 → GeoIP → 立即刷新**
-会下载最新库并重新计算已有节点的自动国家，结果同步到后台和大屏。
-
-升级 Master 后，旧 `asn-country` 缓存会作为下载前的备用数据，并在启动约 10 秒后尝试迁移；
-下载成功即可纠正已有错误值，无需重装 Agent。下载失败保留原缓存，后台显示错误，可再次手动刷新。
-**节点管理 → 编辑 → 国家覆盖** 的手动选择始终优先；要恢复自动识别，清空该选项。
-自建镜像与数据集配置见 [部署说明](docs/DEPLOY.md#geoip-定位库升级与镜像)。
-
-## 安全模型
-
-探针只持有节点专属 `AgentKey`,通过 `X-SNM-Agent-Key` 头连接 `/hubs/agent`;Master 对探针的下行消息只有 `configure`(采集间隔)。管理端为 JWT(access + 轮换 refresh),公开大屏只暴露脱敏字段(有测试保证)。
-
-## 许可
-
-MIT,见 [LICENSE](LICENSE)。`src/SNM.Contracts/Protocol/Vendored` 来自 dotnet/aspnetcore(MIT,见 `src/SNM.Contracts/THIRD-PARTY-NOTICES.md`),`web/admin` 基于 vue-naive-admin(MIT)。
+[架构、协议与已知边界](docs/architecture.md) · [MIT 许可证](LICENSE)
