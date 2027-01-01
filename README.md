@@ -4,7 +4,15 @@
 
 **2.0.0-beta.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
 
-## 快速验证
+## 获取测试版
+
+**请使用 [v2.0.0-beta.1 测试标签](https://github.com/moyuhai223/server-node-monitor/tree/v2.0.0-beta.1)，不要下载 `main` 上的 1.x。** 主控和探针请使用同一版本。
+
+- **免编译**：登录 GitHub，打开 [Native Rust 构建记录](https://github.com/moyuhai223/server-node-monitor/actions/workflows/native.yml)，选择本次测试标签对应的成功运行。在 **Artifacts** 中下载 `lightning-linux-amd64`、`lightning-linux-arm64` 或 `lightning-windows-x64`。解开外层 ZIP，按 `.sha256` 文件核对内层安装包，再解包运行。
+- **Linux 服务器**：按[安装指南](docs/linux.md)校验并运行 `sudo ./install.sh setup`，选择 `master` 或 `agent`。公网访问请配置同机 HTTPS 反代，不要对外开放 5080，也不要启用 `LM_LOCAL_HTTP`。
+- **源码试跑**：进入测试标签的源码目录，按下文编译。已下载二进制包的用户直接从解压目录启动，无需安装 Rust。
+
+## 本机快速验证
 
 使用当前 stable Rust、系统链接器和 C 编译器（SQLite 随包静态编译）。Linux 需安装构建工具；Windows 建议 Rust MSVC 和 Visual Studio C++ Build Tools。无需独立前端构建。已下载二进制包的用户直接从相应目录运行，跳过编译。
 
@@ -45,12 +53,23 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 
 4. 访问 `/` 检查在线状态、指标和历史趋势。`--once` 仅发送一次；`--sample` 不联网，输出本机指标及地址，请勿公开原始输出。后台修改配置、轮换密钥、删除节点都需当前会话的 CSRF 令牌。轮换后要更新探针并重新启动。
 
+### 验收清单
+
+在主控所在机器访问以下地址，使用默认端口时应得到：
+
+| 检查项 | 预期结果 |
+| --- | --- |
+| `http://127.0.0.1:5080/healthz` | `ok` |
+| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-beta.1"}` |
+| `/admin` | 持续运行探针后，节点在线，上报时间刷新 |
+| `/` | 将节点设为私有后，未登录窗口看不到该节点，后台仍可见 |
+
 ## 原生部署
 
 **Linux amd64 / arm64：** [离线安装、升级、回退及保留数据卸载](docs/linux.md)。先核对归档来源和 SHA-256，解包后执行 `./install.sh verify`，再运行 `sudo ./install.sh setup` 选择主控或探针。远程使用请先配置 [Nginx](deploy/nginx.conf) 或 [Caddy](deploy/Caddyfile)。下面的手工部署与安装脚本二选一。
 
 - Master 只监听回环地址，默认 `127.0.0.1:5080`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
-- Linux 服务样例在 源码的 `deploy/systemd/`（Linux 二进制包中为根目录）。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。
+- Linux 服务样例在源码的 `deploy/systemd/`（Linux 二进制包中为根目录）。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。
 - Windows 使用两个独立的低权限账户，可通过任务计划程序在开机时启动，设置绝对路径。数据库和密钥放在用户专用目录。当前未提供 Windows 服务包装器。
 
 | 变量 | 说明 |

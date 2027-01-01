@@ -4,6 +4,14 @@
 
 Lightning Monitor has two native Rust programs: a single-instance **Master** with SQLite and a server-rendered dashboard, and a read-only **Agent** that sends MessagePack samples. This is a test build. Start with a new directory and new keys. Do not use 1.x databases, agents or installers. The administrative interface is primarily in Chinese.
 
+## Get the beta
+
+**Use the [v2.0.0-beta.1 tag](https://github.com/moyuhai223/server-node-monitor/tree/v2.0.0-beta.1), not the 1.x code on `main`.** Run matching master and agent versions.
+
+- **Prebuilt binaries:** sign in to GitHub and open the successful [Native Rust run](https://github.com/moyuhai223/server-node-monitor/actions/workflows/native.yml) for the beta tag. Under **Artifacts**, select `lightning-linux-amd64`, `lightning-linux-arm64` or `lightning-windows-x64`. Unzip the outer archive, verify the inner package against its `.sha256` file, then extract it.
+- **Linux servers:** follow the [installation guide](docs/linux.md), verify the package and run `sudo ./install.sh setup`. Choose `master` or `agent`. For remote access use a local HTTPS proxy, keep port 5080 private and leave `LM_LOCAL_HTTP` unset.
+- **From source:** start in the tagged source directory and follow the build steps below. Prebuilt packages do not require Rust.
+
 ## Local evaluation
 
 Use an unpacked binary bundle, or build from source using stable Rust, a linker and a C compiler for the bundled SQLite library. From the workspace root run `cargo build --release --workspace --locked`, then enter `target/release`. No frontend build is required.
@@ -40,6 +48,17 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 ```
 
 Remove `--once` for continuous reporting. Confirm that the node is online in the console. Public nodes appear on `/`, in `/api/v2/nodes` and in the `/events` stream. Review public names, regions, route labels and approximate locations before enabling visibility.
+
+### Smoke checks
+
+On the master host, using the default port, check the following:
+
+| Check | Expected result |
+| --- | --- |
+| `http://127.0.0.1:5080/healthz` | `ok` |
+| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-beta.1"}` |
+| `/admin` | With continuous reporting, the node stays online and its last report advances. |
+| `/` | A private node disappears from a signed-out dashboard but remains visible to the administrator. |
 
 ## Native Linux deployment
 
