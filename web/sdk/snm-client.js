@@ -1,5 +1,5 @@
 /*!
- * snm-client.js — Server Node Monitor public dashboard SDK (theme-facing API), SDK version 1.
+ * snm-client.js — Lightning Monitor public dashboard SDK (theme-facing API), SDK version 1.
  *
  * Themes load the SignalR browser bundles and this file from /vendor/ (served by the master) and only
  * render what the client hands them. The client owns: the hub connection (MessagePack), reconnects,
@@ -135,7 +135,10 @@ function normalizeProbes(probes) {
     stream: num(p.stream), end: num(p.end), points: (p.points || []).slice(-60).map(probePoint) }));
 }
 
-const SITE_DEFAULTS = { title: '节点状态', subtitle: '', showOs: true, showCountry: true, showProbes: true, showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
+// Localize the stock title only. User-provided titles and subtitles are never translated.
+const stockTitle = '闪电监控';
+const brandName = /^zh(?:-|$)/i.test(globalThis.navigator?.language ?? 'zh') ? stockTitle : 'Lightning Monitor';
+const SITE_DEFAULTS = { title: brandName, subtitle: '', showOs: true, showCountry: true, showProbes: true, showSpecs: true, showTraffic: true, offlineSec: 30, theme: 'default', options: {} };
 
 function normalizeLive(l, meta) {
   const cpu = num(l.cpu), mem = num(l.mem), disk = num(l.disk), tUsed = num(l.tUsed), status = num(l.status);
@@ -196,7 +199,8 @@ export function createClient(options = {}) {
     let parsed = {};
     if (site.opts) { try { parsed = JSON.parse(site.opts) || {}; } catch { parsed = {}; } }
     const next = {
-      title: site.title ?? state.site.title, subtitle: site.subtitle ?? '', showOs: site.showOs ?? site.showSpecs !== false, showCountry: site.showCountry !== false, showProbes: site.showProbes !== false,
+      title: site.title === stockTitle ? brandName : site.title ?? state.site.title,
+      subtitle: site.subtitle ?? '', showOs: site.showOs ?? site.showSpecs !== false, showCountry: site.showCountry !== false, showProbes: site.showProbes !== false,
       showSpecs: site.showSpecs !== false, showTraffic: site.showTraffic !== false,
       offlineSec: num(site.offlineSec) || 30, theme: site.theme || 'default', options: parsed,
     };

@@ -329,13 +329,13 @@ else
     app.MapFallback("/admin/{*path}", () => Results.Text("管理后台尚未构建:请运行 scripts/build-web.sh 后重启 Master。", "text/plain; charset=utf-8", statusCode: 404));
 app.MapFallback("/api/{**path}", () => Results.Json(ApiResponse.Fail(404, "接口不存在"), ApiJson.Options, statusCode: 404));
 if (app.Services.GetRequiredService<ThemeService>().Active is null)
-    app.MapGet("/", () => Results.Text("Server Node Monitor: no public theme installed (run scripts/build-web.sh or upload a theme in 系统设置 → 大屏主题).", "text/plain; charset=utf-8", statusCode: 404));
+    app.MapGet("/", () => Results.Text("Lightning Monitor: no public theme installed (run scripts/build-web.sh or upload a theme in 系统设置 → 大屏主题).", "text/plain; charset=utf-8", statusCode: 404));
 
 // ---- 6. blocking initialisation: migrate, seed, load memory state (idempotent; also a hosted service for test hosts)
 await app.Services.GetRequiredService<StartupInitializer>().EnsureInitializedAsync(app.Lifetime.ApplicationStopping);
 {
     var settings = app.Services.GetRequiredService<SettingsService>().Snapshot;
-    app.Logger.LogInformation("Server Node Monitor master {Version} starting: listen={Listen} dataDir={DataDir} db={DbSize:N0} bytes nodes={Nodes} timeZone={Tz} publicBaseUrl={PublicBaseUrl}",
+    app.Logger.LogInformation("Lightning Monitor master {Version} starting: listen={Listen} dataDir={DataDir} db={DbSize:N0} bytes nodes={Nodes} timeZone={Tz} publicBaseUrl={PublicBaseUrl}",
         AppInfo.Version, snm.Listen, paths.DataDir, paths.DbSizeBytes(), app.Services.GetRequiredService<NodeRegistry>().Count, settings.TimeZoneId,
         settings.PublicBaseUrl.Length > 0 ? settings.PublicBaseUrl : "(未配置 - 安装脚本需要 site.publicBaseUrl)");
 }

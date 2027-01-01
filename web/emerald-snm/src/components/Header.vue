@@ -70,7 +70,7 @@ function handleButtonClick(action: string) {
   }
 }
 
-const sitename = computed(() => appStore.publicSettings?.sitename || 'Server Node Monitor')
+const sitename = computed(() => appStore.publicSettings?.sitename || '闪电监控')
 </script>
 
 <template>

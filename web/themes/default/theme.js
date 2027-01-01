@@ -1,6 +1,6 @@
 import { createClient, fmt } from '/vendor/snm-client.js';
 import { renderProbePanel } from './probe-panel.js';
-import { icon, logo } from './icons.js';
+import { icon } from './icons.js';
 import { present, elapsed, matching, orders } from './data.js';
 import { summary, shell, content, details, filters } from './views.js';
 import { hover } from './charts.js';
@@ -70,8 +70,10 @@ $('.views').innerHTML = Object.entries(views)
 function header() {
   const s = state.site,
     o = s.options || {};
-  $('#site-title').textContent = document.title = s.title || '节点状态';
-  $('#site-subtitle').textContent = s.subtitle || 'Server Node Monitor';
+  const title = $('#site-title'), english = s.title === 'Lightning Monitor';
+  title.textContent = document.title = s.title || '闪电监控';
+  title.lang = english ? 'en' : document.documentElement.lang;
+  $('#site-subtitle').textContent = s.subtitle || (english ? '闪电监控' : 'Lightning Monitor');
   $('.brand').title = [s.title, s.subtitle].filter(Boolean).join(' · ');
   $('#clock').hidden = o.showClock === false;
   $('footer').hidden = o.showFooter === false;
@@ -174,7 +176,6 @@ function mount(key) {
   buttons.clear();
   document.body.className = `${view}-view`;
   color();
-  $('#logo').innerHTML = logo(view);
   for (const b of document.querySelectorAll('[data-view]')) {
     b.classList.toggle('on', b.dataset.view === view);
     b.setAttribute('aria-pressed', b.dataset.view === view);
@@ -467,7 +468,6 @@ color();
 header();
 clock();
 connection();
-$('#logo').innerHTML = logo(view);
 client.start().catch(() => {
   const b = $('#banner');
   b.hidden = false;

@@ -13,8 +13,9 @@ namespace SNM.Master.Services;
 /// <summary>Strongly typed view of the runtime settings, rebuilt whenever a key changes. Hot paths read this.</summary>
 public sealed class SettingsSnapshot
 {
-    public string SiteTitle = "Server Node Monitor";
-    public string PublicTitle = "节点状态";
+    public const string DefaultSiteTitle = "闪电监控";
+    public string SiteTitle = DefaultSiteTitle;
+    public string PublicTitle = DefaultSiteTitle;
     public string PublicSubtitle = "";
     public string PublicBaseUrl = "";
     public string TimeZoneId = "UTC";
@@ -120,8 +121,8 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
     private static readonly IReadOnlyDictionary<string, Def> Defs = new Dictionary<string, Def>
     {
         [ProbeService.SettingKey] = new("[]", Any, Secret: true, ReadOnly: true),
-        ["site.title"] = new("\"Server Node Monitor\"", Str(1, 64)),
-        ["site.publicTitle"] = new("\"节点状态\"", Str(1, 64)),
+        ["site.title"] = new(JsonSerializer.Serialize(SettingsSnapshot.DefaultSiteTitle), Str(1, 64)),
+        ["site.publicTitle"] = new(JsonSerializer.Serialize(SettingsSnapshot.DefaultSiteTitle), Str(1, 64)),
         ["site.publicSubtitle"] = new("\"\"", Str(0, 128)),
         ["site.publicBaseUrl"] = new("\"\"", HttpUrlOrEmpty),
         ["site.timeZone"] = new("\"UTC\"", TimeZoneId),
@@ -191,11 +192,17 @@ public sealed class SettingsService(IDbContextFactory<SnmDbContext> dbFactory, I
         var now = DateTime.UtcNow;
         var added = 0;
 
+        // Upgrade only the old stock titles in memory. Preserve custom names and the on-disk values.
+        const string legacyTitle = "Server Node Monitor";
+        var legacySite = rows.TryGetValue("site.title", out var title) && TryParse(title.Value, out var stored)
+            && stored.ValueKind == JsonValueKind.String && stored.ValueEquals(legacyTitle);
         foreach (var (key, def) in Defs)
         {
             if (rows.TryGetValue(key, out var row) && TryParse(row.Value, out var el))
             {
-                _cache[key] = el;
+                var legacyPublic = key == "site.publicTitle" && el.ValueKind == JsonValueKind.String
+                    && (el.ValueEquals(legacyTitle) || (legacySite && el.ValueEquals("节点状态")));
+                _cache[key] = (key == "site.title" && legacySite) || legacyPublic ? J(SettingsSnapshot.DefaultSiteTitle) : el;
                 continue;
             }
             var value = def.Default;

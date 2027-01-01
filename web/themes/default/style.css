@@ -3788,3 +3788,13 @@ body.dark {
     font-size: 8px;
   }
 }
+/* Keep both words visible next to the clock and view controls on phones. */
+@media (max-width: 490px) {
+  #site-title:lang(en) {
+    max-width: min-content;
+    white-space: normal;
+    font-size: 14px;
+    line-height: 1.12;
+    letter-spacing: 0;
+  }
+}

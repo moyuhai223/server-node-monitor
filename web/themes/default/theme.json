@@ -2,7 +2,7 @@
   "id": "default",
   "name": "晴岚 · 默认主题",
   "version": "2.0.1",
-  "author": "Server Node Monitor",
+  "author": "Lightning Monitor",
   "description": "晴岚节点卡片、夜航区域地图与列表、刻度节点详情。支持深浅色、筛选、实时曲线与线路探测。",
   "homepage": "https://github.com/moyuhai223/server-node-monitor",
   "entry": "index.html",

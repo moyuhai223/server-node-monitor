@@ -11,7 +11,7 @@
     <TheLogo />
     <h2
       v-show="!appStore.collapsed"
-      class="ml-10 max-w-140 flex-shrink-0 text-16 color-primary font-bold"
+      class="ml-10 max-w-150 truncate text-16 color-primary font-bold"
     >
       {{ title }}
     </h2>
@@ -20,8 +20,7 @@
 
 <script setup>
 import { useAppStore } from '@/store'
-
-const title = import.meta.env.VITE_TITLE
+import { brandName as title } from '@/utils/brand'
 
 const appStore = useAppStore()
 </script>

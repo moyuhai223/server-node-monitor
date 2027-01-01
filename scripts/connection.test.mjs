@@ -35,6 +35,18 @@ function transport(t) {
 }
 const snapshot = ts => ({ nodes: [], site: { theme: 'default' }, ts });
 
+test('only the stock title follows the browser language across snapshots', async t => {
+  const { client, listeners } = transport(t);
+  const expected = /^zh(?:-|$)/i.test(globalThis.navigator?.language ?? 'zh') ? '闪电监控' : 'Lightning Monitor';
+  assert.equal(client.state.site.title, expected);
+  await client.start();
+  listeners.snapshot({ ...snapshot(1), site: { title: '闪电监控 · Osaka', subtitle: 'Ops' } });
+  assert.equal(client.state.site.title, '闪电监控 · Osaka');
+  assert.equal(client.state.site.subtitle, 'Ops');
+  listeners.snapshot({ ...snapshot(2), site: { title: '闪电监控' } });
+  assert.equal(client.state.site.title, expected);
+});
+
 test('old refresh cannot relabel a new connection or overwrite a newer push', async t => {
   const { client, listeners, seen, calls } = transport(t);
   await client.start();

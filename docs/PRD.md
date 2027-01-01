@@ -1,4 +1,4 @@
-# 🚀 Server Node Monitor - 企业级全景监控系统 (最终版 PRD)
+# 🚀 闪电监控（Lightning Monitor） - 企业级全景监控系统 (最终版 PRD)
 
 ## 一、 产品概述与架构定位
 

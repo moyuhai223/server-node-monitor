@@ -6,7 +6,7 @@
  * Copyright © 2023 Ronnie Zhang(大脸怪) | https://isme.top
  **********************************/
 
-const baseTitle = import.meta.env.VITE_TITLE
+import { brandName as baseTitle } from '@/utils/brand'
 
 export function createPageTitleGuard(router) {
   router.afterEach((to) => {

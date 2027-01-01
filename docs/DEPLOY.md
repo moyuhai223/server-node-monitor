@@ -77,7 +77,7 @@ DOTNET_GCHeapHardLimit=0x20000000
 
 ```ini
 [Unit]
-Description=Server Node Monitor Master
+Description=Lightning Monitor Master
 After=network-online.target
 Wants=network-online.target
 
@@ -168,7 +168,7 @@ curl -fsSL https://m.example.com/install/<token> | bash -s -- uninstall
 
 ```bash
 #!/usr/bin/env bash
-# Server Node Monitor agent installer
+# Lightning Monitor agent installer
 # Generated {{GENERATED_AT}} by master {{MASTER_VERSION}} for node "{{NODE_NAME}}"
 # Usage: install.sh [--proxy URL] [--net-if a,b] [--version vX.Y.Z] | uninstall
 set -euo pipefail
@@ -279,7 +279,7 @@ else
 fi
 cat > "$TMP/unit" <<UNIT
 [Unit]
-Description=Server Node Monitor Agent
+Description=Lightning Monitor Agent
 After=network-online.target
 Wants=network-online.target
 

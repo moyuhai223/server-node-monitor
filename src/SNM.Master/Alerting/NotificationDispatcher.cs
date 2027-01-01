@@ -214,7 +214,7 @@ public sealed class NotificationDispatcher(IDbContextFactory<SnmDbContext> dbFac
         var ev = new AlertEvent
         {
             Id = 0, NodeId = null, NodeName = "TEST", Rule = AlertRule.Offline, Subject = "", Status = AlertEventStatus.Firing, Severity = AlertSeverity.Info,
-            Title = "[测试] Server Node Monitor", Message = $"这是一条来自 {settings.Snapshot.SiteTitle} 的测试通知,渠道「{channel.Name}」配置正常。",
+            Title = "[测试] 闪电监控", Message = $"这是一条来自 {settings.Snapshot.SiteTitle} 的测试通知,渠道「{channel.Name}」配置正常。",
             Value = 0, Threshold = 0, DedupKey = "test", StartedAt = now, Notified = true,
         };
         var result = await SendAsync(channel, ev, null, ct);

@@ -178,7 +178,7 @@ internal sealed class CliOptions
 internal static class Usage
 {
     public const string Text = """
-        snm-agent - Server Node Monitor probe (read-only, no listening ports, no remote execution)
+        snm-agent - Lightning Monitor probe (read-only, no listening ports, no remote execution)
 
         Usage:
           snm-agent run  --server <https://host[:port]> --key <snmk_...> [options]

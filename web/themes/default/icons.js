@@ -48,6 +48,3 @@ const icons = {
 export function icon(name, size = 18, cls = '') {
   return `<svg class="icon ${cls}" viewBox="0 0 24 24" aria-hidden="true" width="${size}" height="${size}">${icons[name]}</svg>`;
 }
-export function logo(view) {
-  return `<svg viewBox="0 0 40 40" class="logo" aria-hidden="true">${view === 'cards' ? `<path d="M1.4 31.8 15.6 6.5Q17.6 3.3 19.55 6.5L22 11 10.2 31.8Z" fill="#689aff"/><path fill="#3368ed" d="M13.7 31.8 24.4 13q1.6-2.9 3.3 0l10.9 18.8h-8.5l-4.1-7.4-4.1 7.4Z"/>` : view === 'map' ? `<g fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="20" cy="20" r="14.2"/><ellipse cx="20" cy="20" rx="19.2" ry="6.7" transform="rotate(-36 20 20)"/></g><circle cx="30.6" cy="10.7" r="3.95" stroke="#09151c" stroke-width="1.35" fill="currentColor"/>` : `<path fill="currentColor" d="M3 27h7.1V15H3zm9.6 6.9h7.1V5.7h-7.1zM22.2 30h7.1V10h-7.1zm9.6-5.1h5.9V15h-5.9z"/>`}</svg>`;
-}

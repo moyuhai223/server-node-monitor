@@ -8,7 +8,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Product>Server Node Monitor</Product>
+    <Product>Lightning Monitor</Product>
     <Authors>SNM contributors</Authors>
     <Copyright>Copyright (c) SNM contributors</Copyright>
     <RepositoryType>git</RepositoryType>

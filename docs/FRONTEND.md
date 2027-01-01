@@ -24,7 +24,8 @@
 
 `web/admin/.env`:
 ```
-VITE_TITLE = 'Server Node Monitor'
+VITE_TITLE = '闪电监控'
+VITE_TITLE_EN = 'Lightning Monitor'
 VITE_USE_HASH = 'false'
 VITE_PUBLIC_PATH = '/admin/'
 VITE_AXIOS_BASE_URL = '/api'
@@ -69,7 +70,7 @@ VITE_AXIOS_BASE_URL = '/api'
 | `src/store/modules/auth.js` | 只在内存中保存 access token，清理旧存储。刷新凭据交给浏览器的 HttpOnly Cookie 管理，退出调用 `api.logout({})` 并断开实时连接。 |
 | `src/utils/http/interceptors.js` | `resReject`:若 `status===401` 且请求不是 `/auth/login`、`/auth/refresh` 且 `config._retried!==true` → 调用单例 `refreshAccessToken()`(并发请求共享同一个 Promise)→ 成功则 `config._retried=true`、更新 `Authorization` 重发;失败或 `code===10011` → 走原 `resolveResError(401)` 弹窗登出 |
 | `src/utils/http/helpers.js` | 403/404/500 分支改为 `message = message ?? '默认文案'`(优先显示服务端 `message`);401 分支保持;新增 `case 429: message='请求过于频繁,请稍后再试'` |
-| `src/views/login/index.vue` | 删除验证码输入/图片/`initCaptcha`、“一键体验”按钮与 `quickLogin`;`lStorage` 只记住 `username`(不再保存密码);登录成功 `authStore.setToken(data)`(仅 access token);左侧横幅图替换为纯 CSS 渐变 + 标题“Server Node Monitor / 服务器节点监控”;删除 `login_banner.webp/login_bg.webp` 引用 |
+| `src/views/login/index.vue` | 删除验证码输入/图片/`initCaptcha`、“一键体验”按钮与 `quickLogin`;`lStorage` 只记住 `username`(不再保存密码);登录成功 `authStore.setToken(data)`(仅 access token);左侧横幅图替换为纯 CSS 渐变 + 标题“闪电监控 / Lightning Monitor”;删除 `login_banner.webp/login_bg.webp` 引用 |
 | `src/views/login/api.js` | 仅保留 `login` |
 | `src/store/helper.js` | `getUserInfo` 保持字段;`getPermissions` 保持(服务端返回菜单树) |
 | `src/router/basic-routes.js` | `Home` 的 `meta.title='总览大盘'`,`meta.keepAlive=true` |
@@ -77,7 +78,7 @@ VITE_AXIOS_BASE_URL = '/api'
 | `src/layouts/components/UserAvatar.vue` | 删除“切换角色”项与 `RoleSelect`;第二行显示 `管理员` 固定文案 |
 | `src/layouts/components/index.js` | 移除 `RoleSelect`、`BeginnerGuide` 导出 |
 | `src/layouts/normal/header/index.vue`、`src/layouts/full/header/index.vue` | 删除 `BeginnerGuide`、GitHub/Gitee 图标;在 `ToggleTheme` 左侧插入 `<LiveStatus />`(实时连接指示,§4.3) |
-| `src/components/common/TheFooter.vue` | 文案 `Server Node Monitor · 版本 {{ version }}`(版本来自 `useSystemStore` 的 `/api/system/info`,加载前显示空) |
+| `src/components/common/TheFooter.vue` | 文案 `闪电监控 · 版本 {{ version }}`(版本来自 `useSystemStore` 的 `/api/system/info`,加载前显示空) |
 | `src/layouts/components/SideLogo.vue`、`src/components/common/TheLogo.vue` | logo 改为 `@/assets/images/logo.svg`(新建,简单的节点/脉搏图形) |
 | `src/components/me/crud/index.vue` | 删除 `xlsx` 导入与 `handleExport`;其余不变 |
 | `src/views/profile/index.vue` | 保留;删除“更改头像”说明文字中的模板提示 |
@@ -351,9 +352,9 @@ web/public/
 
 ### 7.2 布局
 
-- **头部**:标题(`site.title`)、副标题、汇总 `在线 10 / 12`、当前时间(每秒)、主题切换。
+- **头部**:标题(`site.publicTitle`，默认名随浏览器语言显示为闪电监控或 Lightning Monitor)、副标题、汇总 `在线 10 / 12`、当前时间(每秒)、主题切换。
 - **网格**:`display:grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap:16px`;移动端单列。节点按 `order, id` 排序(离线不改变顺序,仅降低不透明度)。
-- **底部**:连接状态(`已连接 · 最后更新 12:34:56` / `连接中断,正在重连…` 橙色横幅置顶)、`Powered by Server Node Monitor`。
+- **底部**:连接状态(`已连接 · 最后更新 12:34:56` / `连接中断,正在重连…` 橙色横幅置顶)、`Powered by Lightning Monitor`。
 
 ### 7.3 节点卡片内容(仅 `PublicNodeDto` 字段)
 

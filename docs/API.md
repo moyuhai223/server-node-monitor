@@ -267,7 +267,7 @@
   "url": "https://m.example.com/install/fM3xQ9…",
   "oneLiner": "curl -fsSL https://m.example.com/install/fM3xQ9… | bash",
   "uninstallOneLiner": "curl -fsSL https://m.example.com/install/fM3xQ9… | bash -s -- uninstall",
-  "script": "#!/usr/bin/env bash\nset -euo pipefail\n# Server Node Monitor agent installer (generated 2026-09-07T02:13:22Z for node HK-Node-01)\n..." } }
+  "script": "#!/usr/bin/env bash\nset -euo pipefail\n# Lightning Monitor agent installer (generated 2026-09-07T02:13:22Z for node HK-Node-01)\n..." } }
 ```
 
 - 复用未过期令牌;`renew=true` 或无有效令牌时新建。`os=windows` 返回 PowerShell 脚本与 `irm https://m.example.com/install/<token>?os=windows | iex` 一键命令。
@@ -340,7 +340,7 @@
 
 ```json
 { "code": 0, "data": {
-  "site": { "title": "Server Node Monitor", "publicTitle": "节点状态", "publicSubtitle": "", "publicBaseUrl": "https://m.example.com", "timeZone": "Asia/Shanghai" },
+  "site": { "title": "闪电监控", "publicTitle": "闪电监控", "publicSubtitle": "", "publicBaseUrl": "https://m.example.com", "timeZone": "Asia/Shanghai" },
   "public": { "showSpecs": true, "showTraffic": true },
   "agent": { "releaseBaseUrl": "https://github.com/OWNER/server-node-monitor/releases/latest/download", "defaultIntervalMs": 2000, "statusIntervalSec": 300, "installTokenTtlHours": 24 },
   "alert": { "enabled": true, "offlineTimeoutSec": 30, "offlineConsecutive": 2, "cpuPct": 90, "cpuSustainMin": 5, "trafficWarnPct": 80,

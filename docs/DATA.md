@@ -660,7 +660,7 @@ Evaluate(node, rule, subject, cond, value, now):
   "node": { "id": 12, "name": "HK-Node-01", "remark": "核心 DB-勿动", "countryCode": "HK" },
   "startedAt": "2026-09-07T02:13:22Z",
   "resolvedAt": null,
-  "site": { "title": "Server Node Monitor", "url": "https://m.example.com/admin/" }
+  "site": { "title": "闪电监控", "url": "https://m.example.com/admin/" }
 }
 ```
 `bodyTemplate` 非空时以模板替换占位符 `{{event}} {{id}} {{rule}} {{severity}} {{status}} {{title}} {{message}} {{text}} {{value}} {{threshold}} {{node.id}} {{node.name}} {{node.remark}} {{node.countryCode}} {{startedAt}} {{resolvedAt}} {{site.title}} {{site.url}}`,替换值做 JSON 字符串转义(不含外层引号,模板作者自己加引号)。
@@ -675,8 +675,8 @@ Evaluate(node, rule, subject, cond, value, now):
 
 | 键 | 类型 | 默认 | 校验 | 生效方式 |
 |---|---|---|---|---|
-| `site.title` | string | `Server Node Monitor` | 1–64 | 即时 |
-| `site.publicTitle` | string | `节点状态` | 1–64 | 推送 `nodes`/下次快照 |
+| `site.title` | string | `闪电监控` | 1–64 | 即时 |
+| `site.publicTitle` | string | `闪电监控` | 1–64 | 推送 `nodes`/下次快照 |
 | `site.publicSubtitle` | string | `` | ≤ 128 | 同上 |
 | `site.publicBaseUrl` | string | `` | 合法 http(s) origin 或空(空时用请求的 `X-Forwarded-Proto`/`Host` 推导) | 安装脚本生成 |
 | `site.timeZone` | string | 首次启动 = 服务器本地时区的 IANA 名(`TimeZoneInfo.Local.Id`,Windows 名经 `TryConvertWindowsIdToIanaId`),失败 `UTC` | 有效 IANA | 账期/日流量/通知时间 |

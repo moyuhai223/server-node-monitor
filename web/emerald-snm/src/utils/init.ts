@@ -8,7 +8,7 @@ export async function initApp(): Promise<void> {
   initialized = true
   const app = useAppStore(), nodes = useNodesStore()
   const applySite = async () => {
-    app.publicSettings = { sitename: client.state.site.title || 'Server Node Monitor', authed: false, public: true, history_days: 0, theme_settings: await loadThemeConfig() }
+    app.publicSettings = { sitename: client.state.site.title || '闪电监控', authed: false, public: true, history_days: 0, theme_settings: await loadThemeConfig() }
     document.title = app.publicSettings.sitename + ' · Emerald'
     app.updateLoginState(false)
   }

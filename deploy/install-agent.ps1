@@ -1,4 +1,4 @@
-# Server Node Monitor - agent installer for Windows x64/ARM64 (run in an elevated PowerShell).
+# Lightning Monitor - agent installer for Windows x64/ARM64 (run in an elevated PowerShell).
 #
 # Standalone (values from environment variables):
 #   $env:SNM_SERVER = 'https://m.example.com'; $env:SNM_KEY = 'snmk_xxxxxxxx'

@@ -1,11 +1,14 @@
 <template>
   <div class="wh-full flex-col from-#1c2a4a via-#2F6FED to-#7fb2ff bg-gradient-to-br">
-    <div class="m-auto max-w-760 min-w-345 f-c-c rounded-12 bg-white/95 p-12 card-shadow dark:bg-#1f1f23/95">
+    <div class="m-auto max-w-[94vw] f-c-c rounded-12 bg-white/95 p-12 card-shadow dark:bg-#1f1f23/95">
       <div class="hidden w-360 flex-col justify-center px-28 py-40 md:flex">
-        <img src="@/assets/images/logo.svg" class="h-56 w-56" alt="logo">
+        <img src="@/assets/images/logo.svg" class="h-56 w-56" alt="">
         <h1 class="mt-20 text-26 font-bold">
-          Server Node Monitor
+          {{ brandName }}
         </h1>
+        <p v-if="alternateName && alternateName !== brandName" class="mt-4 text-14 color-primary font-medium">
+          {{ alternateName }}
+        </p>
         <p class="mt-8 text-15 opacity-70">
           服务器节点监控 · 资产台账 · 智能告警
         </p>
@@ -16,10 +19,11 @@
         </ul>
       </div>
 
-      <div class="w-320 flex-col px-20 py-32">
-        <h2 class="f-c-c text-22 font-normal">
-          <img src="@/assets/images/logo.svg" class="mr-12 h-36 md:hidden" alt="logo">
-          登录
+      <div class="max-w-full w-320 flex-col px-20 py-32">
+        <h2 class="f-c-c text-20 font-normal md:text-22">
+          <img src="@/assets/images/logo.svg" class="mr-12 h-36 md:hidden" alt="">
+          <span class="md:hidden">{{ brandName }}</span>
+          <span class="hidden md:inline">登录</span>
         </h2>
         <n-input
           v-model:value="loginInfo.username"
@@ -73,6 +77,7 @@
 import { useStorage } from '@vueuse/core'
 import { useAuthStore } from '@/store'
 import { lStorage } from '@/utils'
+import { alternateName, brandName } from '@/utils/brand'
 import api from './api'
 
 const authStore = useAuthStore()

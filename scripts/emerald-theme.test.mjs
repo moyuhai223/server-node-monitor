@@ -65,12 +65,12 @@ test('Emerald card and list use the same full-label badge and details retain the
   assert.match(badge,/v-if="os"/); assert.match(badge,/getOSImage\(os\)/); assert.match(badge,/操作系统：\$\{os\}/);
   assert.match(await read('views/InstanceDetail.vue'), /label:'操作系统',value:data\.value\.os/);
 });
-test('footer links to SNM source while preserving the Emerald upstream credit', async () => {
+test('footer links to Lightning Monitor source while preserving the Emerald upstream credit', async () => {
   const footer = await readFile(new URL('../web/emerald-snm/src/components/Footer.vue', import.meta.url), 'utf8');
   const [project, theme] = [...footer.matchAll(/<a\b([^>]+)>([\s\S]*?)<\/a>/g)];
   assert.ok(project && theme, 'both footer credits remain present');
   assert.match(project[1], /href="https:\/\/github\.com\/moyuhai223\/server-node-monitor"/);
-  assert.match(project[2], />SNM<\/span>/);
+  assert.match(project[2], />Lightning Monitor<\/span>/);
   assert.match(theme[1], /href="https:\/\/github\.com\/binaryu\/monitor-theme-emerald"/);
   assert.match(theme[2], />Emerald<\/span>/);
   for (const link of [project, theme]) {

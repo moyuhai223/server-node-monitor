@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Server Node Monitor - agent installer for Linux x86_64 / aarch64 with systemd.
+# Lightning Monitor - agent installer for Linux x86_64 / aarch64 with systemd.
 #
 # Standalone (values from arguments or environment):
 #   curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/main/deploy/install-agent.sh \
@@ -43,7 +43,7 @@ run()  { if [ "$DRY_RUN" = 1 ]; then echo "+ $*"; else "$@"; fi; }
 
 usage() {
   cat <<'EOF'
-Server Node Monitor agent installer
+Lightning Monitor agent installer
 
   install-agent.sh [install|uninstall|status] [options]
 
@@ -202,7 +202,7 @@ else
 fi
 cat > "$TMP/unit" <<UNIT
 [Unit]
-Description=Server Node Monitor Agent
+Description=Lightning Monitor Agent
 After=network-online.target
 Wants=network-online.target
 

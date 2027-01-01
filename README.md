@@ -1,4 +1,6 @@
-# Server Node Monitor
+# 闪电监控（Lightning Monitor）
+
+默认站名随浏览器语言显示为「闪电监控」或 **Lightning Monitor**。自定义站名按原文显示。升级无需更改 `snm-master`、`snm-agent`、`SNM_*` 配置、数据目录或现有下载地址。
 
 > **v1.3.5 升级提醒**：默认主题已更新为「晴岚」2.0.1。新库需要独立管理员密码；自定义主题默认停用，已有文件保留；远程探针要求可信 HTTPS。升级前请阅读[部署与升级说明](docs/HARDENING.md)。
 

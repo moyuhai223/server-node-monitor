@@ -1,5 +1,5 @@
 [Unit]
-Description=Server Node Monitor Master
+Description=Lightning Monitor Master
 After=network-online.target
 Wants=network-online.target
 

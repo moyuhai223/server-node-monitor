@@ -118,7 +118,7 @@ public class WebhookTests(MasterFactory factory) : IClassFixture<MasterFactory>
         });
         response.EnsureSuccessStatusCode();
         Assert.Equal("text/markdown", capture.ContentType);
-        Assert.StartsWith("**[测试] Server Node Monitor**\n", capture.Body);
+        Assert.StartsWith("**[测试] 闪电监控**\n", capture.Body);
         var expected = Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes("stored-secret"), Encoding.UTF8.GetBytes(capture.Timestamp + "." + capture.Body)));
         Assert.Equal("sha256=" + expected, capture.Signature);
         var channels = await MasterFactory.DataAsync(await client.GetAsync("/api/settings/channels"));

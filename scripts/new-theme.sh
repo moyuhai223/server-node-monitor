@@ -21,7 +21,7 @@ manifest = {"id": tid, "name": name, "version": "0.1.0", "author": "", "descript
 io.open(os.path.join(target, "theme.json"), "w", encoding="utf-8", newline="\n").write(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 EOF
 cat > "$TARGET/README.md" <<EOF
-# $NAME (\`$ID\`) — Server Node Monitor 大屏主题
+# $NAME (\`$ID\`) — 闪电监控（Lightning Monitor） 大屏主题
 
 基于内置 \`minimal\` 主题生成,位于本仓库 \`web/themes/$ID\`。开发指南与 SDK 事件/数据说明见 \`docs/THEMES.md\`。
 

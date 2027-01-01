@@ -55,7 +55,7 @@ my-theme/
 
 ```html
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>节点状态</title><link rel="stylesheet" href="style.css"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>闪电监控</title><link rel="stylesheet" href="style.css"></head>
 <body>
   <h1 id="title"></h1><ul id="list"></ul>
   <script src="/vendor/signalr.min.js"></script>
