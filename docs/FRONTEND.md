@@ -78,7 +78,7 @@ VITE_AXIOS_BASE_URL = '/api'
 | `src/layouts/components/UserAvatar.vue` | 删除“切换角色”项与 `RoleSelect`;第二行显示 `管理员` 固定文案 |
 | `src/layouts/components/index.js` | 移除 `RoleSelect`、`BeginnerGuide` 导出 |
 | `src/layouts/normal/header/index.vue`、`src/layouts/full/header/index.vue` | 删除 `BeginnerGuide`、GitHub/Gitee 图标;在 `ToggleTheme` 左侧插入 `<LiveStatus />`(实时连接指示,§4.3) |
-| `src/components/common/TheFooter.vue` | 品牌名、运行中 Master 的短版本号和 GitHub 仓库链接；登录页使用 `/api/version`，版本缺失时不显示占位符 |
+| `src/components/common/TheFooter.vue` | 品牌名直接链接至 GitHub 仓库，旁边显示运行中 Master 的短版本号；登录页使用 `/api/version`，版本缺失时不显示占位符 |
 | `src/layouts/components/SideLogo.vue`、`src/components/common/TheLogo.vue` | logo 改为 `@/assets/images/logo.svg`(新建,简单的节点/脉搏图形) |
 | `src/components/me/crud/index.vue` | 删除 `xlsx` 导入与 `handleExport`;其余不变 |
 | `src/views/profile/index.vue` | 保留;删除“更改头像”说明文字中的模板提示 |
@@ -354,7 +354,7 @@ web/public/
 
 - **头部**:标题(`site.publicTitle`，默认名随浏览器语言显示为闪电监控或 Lightning Monitor)、副标题、汇总 `在线 10 / 12`、当前时间(每秒)、主题切换。
 - **网格**:`display:grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap:16px`;移动端单列。节点按 `order, id` 排序(离线不改变顺序,仅降低不透明度)。
-- **底部**:连接状态(`已连接 · 最后更新 12:34:56` / `连接中断,正在重连…` 橙色横幅置顶)、`Powered by Lightning Monitor`、`site.version` 对应的 Master 版本号及 GitHub 仓库链接。
+- **底部**:连接状态(`已连接 · 最后更新 12:34:56` / `连接中断,正在重连…` 橙色横幅置顶)、`Powered by Lightning Monitor`（仅品牌名链接至 GitHub 仓库）、`site.version` 对应的 Master 版本号。
 
 ### 7.3 节点卡片内容(仅 `PublicNodeDto` 字段)
 

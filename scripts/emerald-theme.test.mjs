@@ -70,8 +70,8 @@ test('footer links to Lightning Monitor source while preserving the Emerald upst
   const [project, theme] = [...footer.matchAll(/<a\b([^>]+)>([\s\S]*?)<\/a>/g)];
   assert.ok(project && theme, 'both footer credits remain present');
   assert.match(project[1], /href="https:\/\/github\.com\/moyuhai223\/server-node-monitor"/);
-  assert.match(footer, />Lightning Monitor<\/span>/);
-  assert.match(project[2], />GitHub<\/span>/);
+  assert.match(project[2], />Lightning Monitor<\/span>/);
+  assert.doesNotMatch(footer, />GitHub</);
   assert.match(theme[1], /href="https:\/\/github\.com\/binaryu\/monitor-theme-emerald"/);
   assert.match(theme[2], />Emerald<\/span>/);
   for (const link of [project, theme]) {

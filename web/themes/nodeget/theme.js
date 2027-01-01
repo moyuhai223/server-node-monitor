@@ -391,7 +391,9 @@ client.on('site', (site) => {
   document.title = options.siteName || site.title;
   $('logo').src = options.logo || 'logo.svg';
   $('subtitle').textContent = site.subtitle; $('subtitle').hidden = !site.subtitle;
-  $('footer-text').textContent = options.footer || 'Powered by Lightning Monitor';
+  $('footer-text').textContent = options.footer || '';
+  $('footer-text').hidden = !options.footer;
+  $('footer-brand').hidden = Boolean(options.footer);
   document.querySelector('[data-app-version]').textContent = site.version ? `v${site.version}` : '';
   if (options.defaultView && !localStorage.getItem(VIEW_KEY)) { view = options.defaultView === 'table' ? 'table' : 'cards'; applyView(); }
 });

@@ -709,10 +709,6 @@ footer {
   color: var(--mute);
   font-weight: 410;
 }
-footer b {
-  font-weight: 560;
-  color: var(--soft);
-}
 .project-credit {
   flex-wrap: wrap;
   gap: 4px 8px;
@@ -729,10 +725,7 @@ footer b {
   overflow-wrap: anywhere;
 }
 .project-credit a {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 5px 0 5px 4px;
+  white-space: nowrap;
   color: var(--soft);
   font-weight: 550;
   text-decoration: none;
