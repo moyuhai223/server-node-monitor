@@ -1,4 +1,4 @@
-> **本地加固版以 [HARDENING.md](HARDENING.md) 为准**。上游镜像和脚本并未同步此包，请使用本地源码构建。
+> **v1.3.5 及以后的部署要求见 [HARDENING.md](HARDENING.md)**。请使用匹配的 Master、管理端与探针发行包；若发行构建尚未完成，可从对应标签的源码构建。
 
 > 本文件是最终采纳的设计(候选方案 A),已按实现落地;与实现的差异见 docs/IMPLEMENTATION_NOTES.md。
 

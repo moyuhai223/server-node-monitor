@@ -1,6 +1,6 @@
 # Server Node Monitor
 
-> **本地整合加固版**：请先阅读[部署与升级说明](docs/HARDENING.md)，从本包构建。下方上游 Release 命令不包含尚未发布的本地改动。
+> **v1.3.5 升级提醒**：默认主题已更新为「晴岚」2.0.1。新库需要独立管理员密码；自定义主题默认停用，已有文件保留；远程探针要求可信 HTTPS。升级前请阅读[部署与升级说明](docs/HARDENING.md)。
 
 企业级服务器节点监控平台:**.NET 10 Native AOT 探针** + **ASP.NET Core Master(SignalR + MessagePack + EF Core SQLite WAL)** + **vue-naive-admin 管理后台** + **纯静态实时大屏**。需求见 [docs/PRD.md](docs/PRD.md),设计契约见 `docs/{DESIGN,PROTOCOL,API,DATA,DEPLOY,FRONTEND}.md`,实现差异见 [docs/IMPLEMENTATION_NOTES.md](docs/IMPLEMENTATION_NOTES.md)。发行包见 [Releases](https://github.com/moyuhai223/server-node-monitor/releases)(探针 linux-x64 / linux-arm64 / win-x64 / win-arm64,Master linux-x64 / linux-arm64,容器镜像 `ghcr.io/moyuhai223/snm-master`)。
 
