@@ -6,9 +6,25 @@ Lightning Monitor has two native Rust programs: a single-instance **Master** wit
 
 ## v2.0.0-rc.1 candidate kit
 
-This is a local release candidate, not a published stable build. Match both roles, authenticate the outer ZIP digest independently before extracting it into a private directory, and follow the [signature checks](docs/release.md). Unsigned CI outputs and 1.x downloads are not this release.
+[Download the GitHub prerelease](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.1). This is not a stable build. Match both roles, authenticate the outer ZIP digest independently before extracting it into a private directory, and follow the [signature checks](docs/release.md). Unsigned CI outputs and 1.x downloads are not this release.
 
-## Linux setup
+## Replace a Linux 1.x installation
+
+For standard systemd amd64/arm64 deployments only. **Back up the database, keys and configuration independently. Expect downtime. No data or credentials are imported.** In a private directory as root, download and verify the separate switch script. Stop on verification failure.
+
+```sh
+curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh -o switch-v2.sh &&
+  echo '5c215ef6c19c138a9f3561999fe32849be3786575a2a3ea5dad274f3c14aac72  switch-v2.sh' | sha256sum -c -
+```
+
+```sh
+sh switch-v2.sh master --apply  # on the old master; optionally append a port
+sh switch-v2.sh agent --apply   # on an old agent after creating its new node
+```
+
+Omit `--apply` for a read-only preview. Choose just the matching role. Replace the master first, check HTTPS and create fresh node keys. The script verifies the signed archive, backs up the old binary and unit under `/var/backups/`, and removes them only after health/version checks or a real heartbeat. It attempts to restart a previously active old service on check failure. Existing v2 and customized units are refused. For offline use place the separate script beside the verified archives in the kit directory.
+
+## Fresh Linux setup
 
 Run from the extracted kit directory on amd64 or arm64. Verify as an ordinary user. Run only the required role as root on a systemd host with OpenSSL, tar, gzip, GNU coreutils, cmp and useradd. Existing configurations are not overwritten.
 

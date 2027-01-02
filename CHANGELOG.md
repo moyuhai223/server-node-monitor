@@ -2,6 +2,7 @@
 
 ## 2.0.0-rc.1 — 发布候选 / Release candidate
 
+- 新增独立的 `switch-v2.sh`：按角色替换 Linux 1.x，保留旧数据、配置和反代。Separate verified Linux v1-to-v2 switch script; no automatic data migration.
 - 主控与探针共享启动路径上的 `--check-config`，配置错误可在创建数据库和上报前发现。Both binaries support an offline configuration preflight.
 - 管理端在创建或轮换节点后生成探针安装命令，密钥仍单独输入。Generated agent commands omit credentials.
 - 三平台包增加独立签名，Linux 入口在解包前检查签名、文件名及 SHA-256。Detached signatures bind each archive to its version and platform. The candidate kit uses a test key, not a production identity.

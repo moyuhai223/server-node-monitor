@@ -6,9 +6,27 @@
 
 ## v2.0.0-rc.1 候选套件
 
-主控和探针请使用同一版本。**这是待实测的离线候选包，不是已发布的稳定版。** 在可信渠道核对套件摘要，再解压到仅自己可写的目录。不要把未签名的 CI 构建或 1.x 当作此候选包。详见[签名验证和发布清单](docs/release.md)。
+主控和探针请使用同一版本。**[下载 GitHub 预发布版](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.1)**（非稳定版）。 在可信渠道核对套件摘要，再解压到仅自己可写的目录。不要把未签名的 CI 构建或 1.x 当作此候选包。详见[签名验证和发布清单](docs/release.md)。
 
-## Linux 一键安装
+## Linux 一键卸载 v1 并安装 v2
+
+面向官方 1.x systemd 安装（amd64 / arm64）。**先独立备份数据库、配置及密钥。切换会短暂停服，旧数据保留在原处，不导入 v2。** 在各主机上用 root 进入私有空目录，下载并校验[换版脚本](https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh)，校验失败不要继续：
+
+```sh
+curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh -o switch-v2.sh &&
+  echo '5c215ef6c19c138a9f3561999fe32849be3786575a2a3ea5dad274f3c14aac72  switch-v2.sh' | sha256sum -c -
+```
+
+```sh
+sh switch-v2.sh master --apply  # 旧主控机，默认 127.0.0.1:5080，可在末尾追加端口
+sh switch-v2.sh agent --apply   # 旧探针机，按提示输入新版 HTTPS 地址和节点密钥
+```
+
+每台主机只选对应角色，去掉 `--apply` 可只预览。先换主控、检查反代，再登录新后台添加节点，最后逐台换探针。主控与探针同机也需分开执行。新主控的初始管理密钥位于 `/etc/lightning/master.key`，不要给探针使用。
+
+脚本在停服前验签并核对 SHA-256，备份旧程序与 unit 到 `/var/backups/snm-角色-1x.*`。主控通过健康及版本检查、探针上报成功后才删除对应 v1 程序及 unit。切换检查失败时尝试重启原先运行的服务，保留现场供排查。已有 v2 或自定义安装会被拒绝。离线时，把脚本放在已验证的套件根目录运行；脚本是独立附件，不在原签名 ZIP 内。
+
+## Linux 全新安装（无 v1）
 
 在套件目录执行，支持 Linux amd64 / arm64。`verify` 不需要 root。安装时以 root 在 systemd 主机执行相应角色的一条命令，不使用提权包装器。需要 OpenSSL、tar、gzip、GNU coreutils、cmp 和 useradd。新装不会卸载 1.x，也不会覆盖现存 2.x 配置。
 

@@ -11,6 +11,17 @@ import release
 
 def test():
     release.check_pin()
+    switch = release.PUBLIC.with_name("switch-v2.sh")
+    source = switch.read_text(encoding="utf-8")
+    if (release.PUBLIC.read_text(encoding="ascii").strip() not in source
+            or f"version={release.VERSION}\n" not in source):
+        raise ValueError("switch script trust anchor or version mismatch")
+    subprocess.run(["sh", "-n", switch], check=True)
+    subprocess.run(["sh", switch, "--help"], check=True)
+    for args in (("all", "--apply"), ("master", "--apply", "65536")):
+        p = subprocess.run(["sh", switch, *args], capture_output=True)
+        if not p.returncode:
+            raise RuntimeError("unexpected switch arguments accepted")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         dist = root / "dist"

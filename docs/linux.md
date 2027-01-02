@@ -2,9 +2,15 @@
 
 适合采用 systemd 的新主机，按 `uname -m` 选择：`x86_64` 为 amd64，`aarch64` 为 arm64。压缩包内的主控和探针分别独立运行。新装要求有 `useradd`、`systemctl` 和 GNU coreutils。包内离线安装脚本不联网，不安装反向代理，不改变防火墙。只安装本机需要的角色。
 
+## 旧版切换
+
+仅适用于标准 1.x 服务。按[换版指引](../README.md#linux-一键卸载-v1-并安装-v2)下载、校验单独的 `switch-v2.sh`。需 root、systemd、OpenSSL、curl、useradd、cmp、awk、tar、gzip 和 coreutils，探针另需 su 和交互终端。先运行 `sh switch-v2.sh master` 或 `sh switch-v2.sh agent` 预览。确认备份后为选定角色追加 `--apply`。已安装 2.x 的主机请走下方升级流程。
+
+切换前请另行保存数据库和密钥。脚本只备份被替换的旧程序和服务文件；不会导入旧数据。若切换失败，先检查两代服务状态和日志、原有端口、反代配置与备份位置，不要盲目删除新文件或重复运行。
+
 ## 签名套件一键安装
 
-先按[发布清单](release.md)从独立渠道核对套件 SHA-256，解压至受控目录，检查 `quick-install.sh` 和固定的公钥。脚本需要 OpenSSL、tar、gzip 和 cmp。把本架构归档、`.sha256`、`.sha256.sig` 放在脚本同一目录。优先使用本地文件；文件不全或校验失败立即中止，不混用远程构建。三者均不存在时才用 curl 尝试精确版本的 GitHub Release，未公开发布前请使用离线包。
+先按[发布清单](release.md)从独立渠道核对套件 SHA-256，解压至受控目录，检查 `quick-install.sh` 和固定的公钥。脚本需要 OpenSSL、tar、gzip 和 cmp。把本架构归档、`.sha256`、`.sha256.sig` 放在脚本同一目录。优先使用本地文件；文件不全或校验失败立即中止，不混用远程构建。三者均不存在时才用 curl 尝试精确版本的 GitHub Release，未能取得完整签名包则中止。
 
 ```sh
 sh quick-install.sh verify    # 普通用户验证，不安装
