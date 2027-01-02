@@ -14,7 +14,7 @@ for invalid in 0 65536 -1; do
     if sh deploy/quick-install.sh master "$invalid" >/dev/null 2>&1; then exit 1; fi
 done
 sh deploy/uninstall-v1.sh --help | grep -q -- '--apply'
-for file in README.en.md CHANGELOG.md docs/security.md deploy/nginx.conf deploy/Caddyfile; do
+for file in docs/release.md deploy/release.pub deploy/release.py README.en.md CHANGELOG.md docs/security.md deploy/nginx.conf deploy/Caddyfile; do
     test -s "$file"
 done
 ./lightning-agent --sample | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["ram"]>0 and s["cores"]>0'

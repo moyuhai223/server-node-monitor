@@ -14,7 +14,9 @@ use tracing::{info, warn};
 fn endpoint(base: &str) -> Result<Url> {
     let mut u = Url::parse(base).context("invalid LM_SERVER")?;
     ensure!(
-        u.username().is_empty()
+        u.host().is_some()
+            && u.port() != Some(0)
+            && u.username().is_empty()
             && u.password().is_none()
             && u.query().is_none()
             && u.fragment().is_none()
@@ -28,6 +30,28 @@ fn endpoint(base: &str) -> Result<Url> {
     );
     u.set_path(REPORT_PATH);
     Ok(u)
+}
+fn valid_target(text: &str) -> bool {
+    if let Ok(addr) = text.parse::<std::net::SocketAddr>() {
+        return addr.port() != 0;
+    }
+    let Some((host, port)) = text.rsplit_once(':') else {
+        return false;
+    };
+    port.parse::<u16>().is_ok_and(|v| v > 0)
+        && host.len() <= 253
+        && host
+            .strip_suffix('.')
+            .unwrap_or(host)
+            .split('.')
+            .all(|label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
 }
 fn secret() -> Result<String> {
     let raw = match env::var("LM_KEY_FILE") {
@@ -58,7 +82,9 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .init();
-    let mode = env::args().nth(1).unwrap_or_default();
+    let mut args = env::args().skip(1);
+    let mode = args.next().unwrap_or_default();
+    ensure!(args.next().is_none(), "unexpected argument; use --help");
     match mode.as_str() {
         "--version" => {
             println!("lightning-agent {}", env!("CARGO_PKG_VERSION"));
@@ -66,16 +92,21 @@ async fn main() -> Result<()> {
         }
         "--help" => {
             println!(
-                "lightning-agent [--sample|--once|--version]\nLM_SERVER, LM_KEY_FILE or LM_AGENT_KEY; optional LM_INTERVAL, LM_INTERFACE, LM_PROXY, LM_TCP_TARGET, LM_ROUTES"
+                "lightning-agent [--sample|--once|--check-config|--version]\nLM_SERVER, LM_KEY_FILE or LM_AGENT_KEY; optional LM_INTERVAL, LM_INTERFACE, LM_PROXY, LM_TCP_TARGET, LM_ROUTES"
             );
             return Ok(());
         }
-        "" | "--sample" | "--once" => {}
+        "" | "--sample" | "--once" | "--check-config" => {}
         _ => bail!("unknown option; use --help"),
     }
-    let mut sampler = sampler::Sampler::new(env::var("LM_INTERFACE").ok());
-    sleep(Duration::from_millis(350)).await;
+    let interface = env::var("LM_INTERFACE").ok();
+    ensure!(
+        interface.as_ref().is_none_or(|v| !v.trim().is_empty()),
+        "empty LM_INTERFACE"
+    );
     if mode == "--sample" {
+        let mut sampler = sampler::Sampler::new(interface);
+        sleep(Duration::from_millis(350)).await;
         println!("{}", serde_json::to_string_pretty(&sampler.read(1))?);
         return Ok(());
     }
@@ -99,7 +130,19 @@ async fn main() -> Result<()> {
     let client = builder.build()?;
     let mut retry = 1;
     let target = env::var("LM_TCP_TARGET").ok();
+    if let Some(value) = target.as_deref() {
+        ensure!(valid_target(value), "LM_TCP_TARGET must be host:port");
+    }
     let targets = routes::configured()?;
+    if mode == "--check-config" {
+        println!(
+            "lightning-agent {}: configuration OK",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
+    let mut sampler = sampler::Sampler::new(interface);
+    sleep(Duration::from_millis(350)).await;
     let mut batches = routes::start(targets, mode == "--once");
     let mut tick = 0;
     let mut latency = None;
@@ -160,10 +203,28 @@ async fn main() -> Result<()> {
 mod tests {
     use super::*;
     #[test]
+    fn tcp_target_format() {
+        for valid in ["example.org:443", "[::1]:80", "127.0.0.1:8080"] {
+            assert!(valid_target(valid));
+        }
+        for bad in [
+            "",
+            "site",
+            "site:0",
+            ":443",
+            "user@site:443",
+            "https://site:443",
+            "site:65536",
+        ] {
+            assert!(!valid_target(bad));
+        }
+    }
+    #[test]
     fn tls_policy() {
         assert!(endpoint("http://127.0.0.1:9090").is_ok());
         assert!(endpoint("http://example.com").is_err());
         assert!(endpoint("https://example.com?token=x").is_err());
         assert!(endpoint("https://example.com").is_ok());
+        assert!(endpoint("https://example.com:0").is_err());
     }
 }

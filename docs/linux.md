@@ -2,33 +2,33 @@
 
 适合采用 systemd 的新主机，按 `uname -m` 选择：`x86_64` 为 amd64，`aarch64` 为 arm64。压缩包内的主控和探针分别独立运行。新装要求有 `useradd`、`systemctl` 和 GNU coreutils。包内离线安装脚本不联网，不安装反向代理，不改变防火墙。只安装本机需要的角色。
 
-## 在线一键安装
+## 签名套件一键安装
 
-以下系统管理命令在 **root** 终端执行，服务以独立低权限账号运行。在线入口另需 `curl`、`tar`、`gzip`，以及 `unzip` 或 Python 3。先审阅[脚本](../deploy/quick-install.sh)；也可在自己控制的目录中先下载再执行：
+先按[发布清单](release.md)从独立渠道核对套件 SHA-256，解压至受控目录，检查 `quick-install.sh` 和固定的公钥。脚本需要 OpenSSL、tar、gzip 和 cmp。把本架构归档、`.sha256`、`.sha256.sig` 放在脚本同一目录。优先使用本地文件；文件不全或校验失败立即中止，不混用远程构建。三者均不存在时才用 curl 尝试精确版本的 GitHub Release，未公开发布前请使用离线包。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh -o quick-install.sh
-sh quick-install.sh verify   # 只下载和校验，不写入服务，可用普通用户
-sh quick-install.sh          # 交互选择 master 或 agent
+sh quick-install.sh verify    # 普通用户验证，不安装
+sh quick-install.sh commands  # 查看各主机命令
 ```
 
-也可直接指定 `sh quick-install.sh master`（默认 5080）、`sh quick-install.sh master 5081` 或 `sh quick-install.sh agent`。无参数向导和探针从终端读取输入，不要把密钥拼进命令行。检查旧服务是否占用端口；在线新装和下方离线安装二选一。
+以下安装命令需要 root，服务以独立低权限账号运行。选择 `sh quick-install.sh master 5080` 或 `sh quick-install.sh agent https://monitor.example.com`，也可执行 `sh quick-install.sh` 交互选择。探针需在终端输入节点密钥。安装前确认旧服务已释放端口。已有同系列服务请走升级流程。
 
-本版使用 [v2.0.0-beta.1 构建](https://github.com/moyuhai223/server-node-monitor/actions/runs/53165781868)，通过 nightly.link 免登录下载。解压前分别核验固定的 ZIP 和 tar.gz 摘要，然后由包内安装器核对文件、架构和程序版本。CI 产物预计于 2027-04-01 UTC 到期；下载不可用时只尝试同一标签下摘要完全相同的 Release 压缩包，没有匹配镜像就中止。长期部署请保留已校验的离线包，不要使用 1.x 的 latest 包。
+## 手动校验与解包
 
-## 校验与解包（离线）
-
-先从可信渠道核对发布包的 SHA-256，再执行其中的文件。以下以 amd64 为例，ARM64 请替换文件名。将归档和 `.sha256` 文件放在同一个目录中。
+只在已核对外层套件、可信安装器和公钥的私有目录操作。以下以 amd64 为例，ARM64 请替换架构。**签名覆盖完整摘要行和文件名**，校验失败不要继续。
 
 ```sh
-pkg=lightning-monitor-2.0.0-beta.1-linux-amd64
-sha256sum -c "$pkg.tar.gz.sha256"
+set -eu
+pkg=lightning-monitor-2.0.0-rc.1-linux-amd64
+openssl dgst -sha256 -verify release.pub -signature "$pkg.tar.gz.sha256.sig" "$pkg.tar.gz.sha256"
+sha256sum "$pkg.tar.gz" > actual.sha256
+cmp actual.sha256 "$pkg.tar.gz.sha256"
 tar -xzf "$pkg.tar.gz"
 cd "$pkg"
 ./install.sh verify
 ```
 
-`verify` 不需要 root，检查 CPU 架构、文件摘要和两个程序的版本。内部清单能发现传输损坏，不能替代可信来源。不要在其他用户可写的目录里执行提权安装。
+内部 `verify` 检查 CPU 架构、文件摘要及两程序版本，不替代外部验签。以下命令在解压后的平台包目录执行。
 
 ## 交互安装
 

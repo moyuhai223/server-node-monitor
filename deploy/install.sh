@@ -5,7 +5,7 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 LC_ALL=C; export LC_ALL
 umask 077
 fail() { echo "lightning: $*" >&2; exit 1; }
-usage() { fail 'usage: install.sh verify | setup [master|agent] | install master | install agent HTTPS_ORIGIN < agent.key | upgrade master|agent | rollback master|agent | uninstall master|agent | reinstall master|agent'; }
+usage() { fail 'usage: install.sh verify | setup [master|agent [HTTPS_ORIGIN]] | install master | install agent HTTPS_ORIGIN < agent.key | upgrade master|agent | rollback master|agent | uninstall master|agent | reinstall master|agent'; }
 cd -P "$(dirname "$0")"
 case $(uname -sm) in 'Linux x86_64') arch=amd64 ;; 'Linux aarch64'|'Linux arm64') arch=arm64 ;; *) fail 'unsupported platform' ;; esac
 [ "$(cat ARCH)" = "$arch" ] || fail 'wrong architecture'
@@ -41,7 +41,7 @@ read_key() {
 guided=no
 if [ "${1:-}" = setup ]; then
     guided=yes
-    [ "$#" -le 2 ] || usage
+    [ "$#" -le 2 ] || { [ "$#" = 3 ] && [ "$2" = agent ]; } || usage
     if [ "$#" = 1 ]; then
         printf 'Role (master/agent): ' >&2
         IFS= read -r choice || usage
@@ -54,8 +54,12 @@ if [ "${1:-}" = setup ]; then
             listen=${listen:-5080}; valid_port "$listen"
             set -- install master ;;
         agent)
-            printf 'Master HTTPS origin: ' >&2
-            IFS= read -r origin || usage
+            if [ "$#" = 3 ]; then
+                origin=$3
+            else
+                printf 'Master HTTPS origin: ' >&2
+                IFS= read -r origin || usage
+            fi
             set -- install agent "$origin" ;;
         *) usage ;;
     esac

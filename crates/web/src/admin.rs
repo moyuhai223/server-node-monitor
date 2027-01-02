@@ -28,8 +28,11 @@ pub fn key_page(brand: &str, key: &str, id: i64) -> String {
             h2 { "节点 #" (id) " 的专属密钥" }
             p { "此密钥只显示一次。请把它存入探针主机上仅服务用户可读的文件，不要添加到命令行参数。" }
             code #key { (key) }
-            p { "Linux 示例（将地址替换为你的 HTTPS 站点）" }
-            pre { "export LM_SERVER=https://monitor.example.org\nexport LM_KEY_FILE=/etc/lightning/agent.key\nlightning-agent" }
+            h3 { "安装 Linux 探针 · " (env!("CARGO_PKG_VERSION")) }
+            p { "在探针主机解压已核验的候选套件，进入套件目录，以 root 执行。确认主控地址后再按提示粘贴密钥（不回显）。" }
+            pre #agent-command { "sh quick-install.sh agent" }
+            button #copy-command type="button" hidden { "复制安装命令" }
+            p { "如果命令未包含主控地址，请手动输入 HTTPS 地址。密钥不会写入命令。" }
             a.action href="/admin" { "已保存，返回管理中心" }
         }
     };
@@ -225,4 +228,15 @@ pub fn admin(
         }
     };
     layout("管理中心", brand, view, true)
+}
+
+#[cfg(test)]
+mod install_tests {
+    #[test]
+    fn install_command_excludes_key() {
+        let secret = "a".repeat(64);
+        let html = super::key_page("test", &secret, 7);
+        assert_eq!(html.matches(&secret).count(), 1);
+        assert!(html.contains(r#"<pre id="agent-command">sh quick-install.sh agent</pre>"#));
+    }
 }

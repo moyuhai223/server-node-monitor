@@ -2,33 +2,27 @@
 
 [English](README.en.md) · [更新日志 / Changelog](CHANGELOG.md) · [部署安全检查](docs/security.md)
 
-**2.0.0-beta.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
+**2.0.0-rc.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
+
+## v2.0.0-rc.1 候选套件
+
+主控和探针请使用同一版本。**这是待实测的离线候选包，不是已发布的稳定版。** 在可信渠道核对套件摘要，再解压到仅自己可写的目录。不要把未签名的 CI 构建或 1.x 当作此候选包。详见[签名验证和发布清单](docs/release.md)。
 
 ## Linux 一键安装
 
-在 **root** 终端中运行。支持 systemd 主机（amd64 / arm64），需要 `curl`、`tar`、`gzip`、`sha256sum`、`useradd` 和 `unzip` 或 Python 3。无需 Rust。**先确认旧版主控已释放端口**，脚本不会卸载旧版或覆盖 2.x 配置。
-
-主控（默认 `127.0.0.1:5080`，可在 `master` 后追加端口）：
+在套件目录执行，支持 Linux amd64 / arm64。`verify` 不需要 root。安装时以 root 在 systemd 主机执行相应角色的一条命令，不使用提权包装器。需要 OpenSSL、tar、gzip、GNU coreutils、cmp 和 useradd。新装不会卸载 1.x，也不会覆盖现存 2.x 配置。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- master
+sh quick-install.sh verify
+sh quick-install.sh master 5080  # 主控机；默认仅监听 127.0.0.1
+sh quick-install.sh agent        # 节点机；交互输入地址和密钥
 ```
 
-探针（在节点的 SSH 终端执行，按提示输入主控 HTTPS 地址和节点密钥，密钥不回显）：
+主控先配置同机 HTTPS 反代。创建或轮换节点后，后台自动生成带当前 HTTPS 地址的探针命令；核对地址后复制到节点机执行，按提示粘贴节点密钥。也可以用 `sh quick-install.sh commands` 查看命令。升级、回退与保留配置卸载见[运维指南](docs/linux.md)。
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- agent
-```
+## 配置预检
 
-将角色换成 `verify` 可只下载校验，不安装。建议先审阅[脚本](deploy/quick-install.sh)。本测试版通过 nightly.link 下载固定的 [GitHub Actions 构建](https://github.com/moyuhai223/server-node-monitor/actions/runs/53165781868)，校验脚本内置的 SHA-256；产物预计于 2027-04-01 UTC 到期。[离线安装及运维](docs/linux.md)。
-
-## 获取测试版
-
-**请使用 [v2.0.0-beta.1 测试标签](https://github.com/moyuhai223/server-node-monitor/tree/v2.0.0-beta.1)，不要下载 `main` 上的 1.x。** 主控和探针请使用同一版本。
-
-- **免编译**：登录 GitHub，打开 [Native Rust 构建记录](https://github.com/moyuhai223/server-node-monitor/actions/workflows/native.yml)，选择本次测试标签对应的成功运行。在 **Artifacts** 中下载 `lightning-linux-amd64`、`lightning-linux-arm64` 或 `lightning-windows-x64`。解开外层 ZIP，按 `.sha256` 文件核对内层安装包，再解包运行。
-- **Linux 服务器**：按[安装指南](docs/linux.md)校验并运行 `./install.sh setup`，选择 `master` 或 `agent`。公网访问请配置同机 HTTPS 反代，不要对外开放 5080，也不要启用 `LM_LOCAL_HTTP`。
-- **源码试跑**：进入测试标签的源码目录，按下文编译。已下载二进制包的用户直接从解压目录启动，无需安装 Rust。
+按下文为程序传入部署时的环境，在启动命令末尾追加 `--check-config`。主控检查密钥、回环地址、数据库路径、通知与离线定位配置；探针检查密钥、主控地址、间隔、代理和线路格式。成功时打印版本及 `configuration OK`，不建库、不监听、不上报。此检查不验证网络、端口占用、数据库可写性或节点授权。
 
 ## 卸载旧版 1.x（可选）
 
@@ -97,7 +91,7 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 | 检查项 | 预期结果 |
 | --- | --- |
 | `http://127.0.0.1:5080/healthz` | `ok` |
-| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-beta.1"}` |
+| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-rc.1"}` |
 | `/admin` | 持续运行探针后，节点在线，上报时间刷新 |
 | `/` | 将节点设为私有后，未登录窗口看不到该节点，后台仍可见 |
 

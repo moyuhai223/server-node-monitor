@@ -15,6 +15,23 @@
   root.dataset.view = saved('view', ['grid', 'list']);
   document.addEventListener('DOMContentLoaded', () => {
     const byId = id => document.getElementById(id);
+    const command = byId('agent-command');
+    const copy = byId('copy-command');
+    if (command && copy) {
+      // No URL paths, query strings, credentials or node keys in shell history.
+      if (/^https:\/\/[a-z0-9][a-z0-9.-]*(?::[1-9][0-9]{0,4})?$/i.test(location.origin)) {
+        command.textContent += ' ' + location.origin;
+      }
+      if (navigator.clipboard) {
+        copy.hidden = false;
+        copy.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(command.textContent);
+            copy.textContent = '已复制命令';
+          } catch { copy.textContent = '请手动复制上方命令'; }
+        });
+      }
+    }
     function group(name, current, select) {
       const buttons = document.querySelectorAll(`button[data-${name}]`);
       const mark = value => buttons.forEach(btn => btn.setAttribute('aria-pressed', btn.dataset[name] === value));

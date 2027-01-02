@@ -144,10 +144,11 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("--help") => {
             println!(
-                "lightning-master [keygen|backup NEW_PATH|restore SNAPSHOT|--version]\nLM_DB, LM_LISTEN, optional LM_GEOIP_DB, LM_ADMIN_FILE or LM_ADMIN_KEY; TLS reverse proxy required for remote access"
+                "lightning-master [keygen|backup NEW_PATH|restore SNAPSHOT|--check-config|--version]\nLM_DB, LM_LISTEN, optional LM_GEOIP_DB, LM_ADMIN_FILE or LM_ADMIN_KEY; TLS reverse proxy required for remote access"
             );
             return Ok(());
         }
+        Some("--check-config") if args.len() == 1 => {}
         None => {}
         _ => bail!("unknown command; see --help"),
     }
@@ -159,6 +160,31 @@ async fn main() -> anyhow::Result<()> {
         addr.ip().is_loopback(),
         "only loopback listeners allowed; configure a TLS reverse proxy"
     );
+    for flag in ["LM_LOCAL_HTTP", "LM_TRUST_PROXY"] {
+        if let Some(value) = env::var_os(flag) {
+            ensure!(
+                matches!(value.to_str(), Some("0" | "1")),
+                "{flag} must be 0 or 1"
+            );
+        }
+    }
+    ensure!(
+        path.file_name().is_some() && (!path.try_exists()? || path.is_file()),
+        "LM_DB must be a file path"
+    );
+    if let Some(parent) = path.ancestors().skip(1).find(|p| p.exists()) {
+        ensure!(parent.is_dir(), "invalid LM_DB parent directory");
+    }
+    let geo_path = env::var_os("LM_GEOIP_DB").map(PathBuf::from);
+    let locator = geo::Locator::open(geo_path.as_deref())?;
+    let channels = alerts::Channels::load()?;
+    if !args.is_empty() {
+        println!(
+            "lightning-master {}: configuration OK",
+            env!("CARGO_PKG_VERSION")
+        );
+        return Ok(());
+    }
     if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
@@ -169,8 +195,6 @@ async fn main() -> anyhow::Result<()> {
         }
         builder.create(dir)?;
     }
-    let geo_path = env::var_os("LM_GEOIP_DB").map(PathBuf::from);
-    let locator = geo::Locator::open(geo_path.as_deref())?;
     let files = snapshots::Service::new(&path);
     let db = store::Store::open(&path)?;
     let required = db
@@ -184,7 +208,6 @@ async fn main() -> anyhow::Result<()> {
         .await
         .map_err(|_| anyhow::anyhow!("cannot read admin state"))?;
     let credential = files.credential(&key, required)?;
-    let channels = alerts::Channels::load()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     files.schedule(db.clone());
     let app = http::router(

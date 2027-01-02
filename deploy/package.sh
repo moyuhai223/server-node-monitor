@@ -22,8 +22,8 @@ for app in lightning-master lightning-agent; do
 done
 mkdir "$stage/$name/docs" "$stage/$name/deploy"
 cp deploy/install.sh LICENSE README.md README.en.md CHANGELOG.md "$stage/$name/"
-cp docs/linux.md docs/architecture.md docs/security.md "$stage/$name/docs/"
-cp deploy/Caddyfile deploy/nginx.conf deploy/quick-install.sh deploy/uninstall-v1.sh deploy/uninstall-v1.ps1 "$stage/$name/deploy/"
+cp docs/release.md docs/linux.md docs/architecture.md docs/security.md "$stage/$name/docs/"
+cp deploy/release.py deploy/release.pub deploy/Caddyfile deploy/nginx.conf deploy/quick-install.sh deploy/uninstall-v1.sh deploy/uninstall-v1.ps1 "$stage/$name/deploy/"
 printf '%s\n' "$1" > "$stage/$name/ARCH"
 printf '%s\n' "$version" > "$stage/$name/VERSION"
 (

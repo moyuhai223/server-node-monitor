@@ -1,34 +1,28 @@
-# Lightning Monitor · 2.0.0-beta.1
+# Lightning Monitor · 2.0.0-rc.1
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md) · [Linux](docs/linux.md) · [Security checklist](docs/security.md)
 
 Lightning Monitor has two native Rust programs: a single-instance **Master** with SQLite and a server-rendered dashboard, and a read-only **Agent** that sends MessagePack samples. This is a test build. Start with a new directory and new keys. Do not use 1.x databases, agents or installers. The administrative interface is primarily in Chinese.
 
-## One-command Linux install
+## v2.0.0-rc.1 candidate kit
 
-Run as **root** on a systemd host (amd64 or arm64) with `curl`, `tar`, `gzip`, `sha256sum`, `useradd` and either `unzip` or Python 3. No Rust toolchain is needed. Free the old port first. The installer does not remove 1.x or overwrite a 2.x configuration.
+This is a local release candidate, not a published stable build. Match both roles, authenticate the outer ZIP digest independently before extracting it into a private directory, and follow the [signature checks](docs/release.md). Unsigned CI outputs and 1.x downloads are not this release.
 
-Master (loopback port 5080; optionally append a port after `master`):
+## Linux setup
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- master
-```
-
-Agent (run in an SSH terminal; enter the HTTPS origin and node key at the prompts):
+Run from the extracted kit directory on amd64 or arm64. Verify as an ordinary user. Run only the required role as root on a systemd host with OpenSSL, tar, gzip, GNU coreutils, cmp and useradd. Existing configurations are not overwritten.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- agent
+sh quick-install.sh verify
+sh quick-install.sh master 5080  # master host: loopback only
+sh quick-install.sh agent        # agent host: interactive key entry
 ```
 
-Use `verify` instead of a role to download and check without installing. Review [the script](deploy/quick-install.sh) first. This beta retrieves a [pinned GitHub Actions build](https://github.com/moyuhai223/server-node-monitor/actions/runs/53165781868) via nightly.link and verifies embedded SHA-256 digests. The CI artifacts are scheduled to expire on 2027-04-01 UTC. See [offline installation](docs/linux.md).
+Set up HTTPS on the master. Creating or rotating a node generates an agent command for the current HTTPS origin. Check the origin before pasting the command; the key is prompted separately. Use `sh quick-install.sh commands` for examples. See [Linux operations](docs/linux.md) for upgrading or rolling back.
 
-## Get the beta
+## Configuration preflight
 
-**Use the [v2.0.0-beta.1 tag](https://github.com/moyuhai223/server-node-monitor/tree/v2.0.0-beta.1), not the 1.x code on `main`.** Run matching master and agent versions.
-
-- **Prebuilt binaries:** sign in to GitHub and open the successful [Native Rust run](https://github.com/moyuhai223/server-node-monitor/actions/workflows/native.yml) for the beta tag. Under **Artifacts**, select `lightning-linux-amd64`, `lightning-linux-arm64` or `lightning-windows-x64`. Unzip the outer archive, verify the inner package against its `.sha256` file, then extract it.
-- **Linux servers:** follow the [installation guide](docs/linux.md), verify the package and run `./install.sh setup`. Choose `master` or `agent`. For remote access use a local HTTPS proxy, keep port 5080 private and leave `LM_LOCAL_HTTP` unset.
-- **From source:** start in the tagged source directory and follow the build steps below. Prebuilt packages do not require Rust.
+With the runtime environment set, append `--check-config` to either executable. This checks local key format, addresses, optional settings and the database path where applicable. It does not create the database, listen or send data. Test file permissions, networking, port availability and authentication separately.
 
 ## Retiring a 1.x installation (optional)
 
@@ -83,7 +77,7 @@ On the master host, using the default port, check the following:
 | Check | Expected result |
 | --- | --- |
 | `http://127.0.0.1:5080/healthz` | `ok` |
-| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-beta.1"}` |
+| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-rc.1"}` |
 | `/admin` | With continuous reporting, the node stays online and its last report advances. |
 | `/` | A private node disappears from a signed-out dashboard but remains visible to the administrator. |
 
