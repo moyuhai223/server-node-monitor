@@ -17,7 +17,10 @@ def test():
             or f"version={release.VERSION}\n" not in source):
         raise ValueError("switch script trust anchor or version mismatch")
     subprocess.run(["sh", "-n", switch], check=True)
-    subprocess.run(["sh", switch, "--help"], check=True)
+    for script in (switch, release.PUBLIC.with_name("quick-install.sh")):
+        help_text = subprocess.check_output(["sh", script, "--help"])
+        if b"127.0.0.1:9999" not in help_text:
+            raise ValueError(f"wrong default port in {script.name} help")
     for args in (("all", "--apply"), ("master", "--apply", "65536")):
         p = subprocess.run(["sh", switch, *args], capture_output=True)
         if not p.returncode:

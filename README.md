@@ -2,29 +2,31 @@
 
 [English](README.en.md) · [更新日志 / Changelog](CHANGELOG.md) · [部署安全检查](docs/security.md)
 
-**2.0.0-rc.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
+**2.0.0-rc.2 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
 
-## v2.0.0-rc.1 候选套件
+## v2.0.0-rc.2 候选套件
 
-主控和探针请使用同一版本。**[下载 GitHub 预发布版](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.1)**（非稳定版）。 在可信渠道核对套件摘要，再解压到仅自己可写的目录。不要把未签名的 CI 构建或 1.x 当作此候选包。详见[签名验证和发布清单](docs/release.md)。
+主控和探针请使用同一版本。**[下载 GitHub 预发布版](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.2)**（非稳定版）。 在可信渠道核对套件摘要，再解压到仅自己可写的目录。不要把未签名的 CI 构建或 1.x 当作此候选包。详见[签名验证和发布清单](docs/release.md)。
+
+**主控默认地址：`127.0.0.1:9999`。** 升级不会改写已有的 `LM_LISTEN`。未指定地址的实例升级后会使用新端口，请同步检查反代上游、健康检查和同机探针。详见[升级和回退](docs/linux.md#升级和回退)。
 
 ## Linux 一键卸载 v1 并安装 v2
 
-面向官方 1.x systemd 安装（amd64 / arm64）。**先独立备份数据库、配置及密钥。切换会短暂停服，旧数据保留在原处，不导入 v2。** 在各主机上用 root 进入私有空目录，下载并校验[换版脚本](https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh)，校验失败不要继续：
+面向官方 1.x systemd 安装（amd64 / arm64）。**先独立备份数据库、配置及密钥。切换会短暂停服，旧数据保留在原处，不导入 v2。** 在各主机上用 root 进入私有空目录，下载并校验[换版脚本](https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.2/switch-v2.sh)，校验失败不要继续：
 
 ```sh
-curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh -o switch-v2.sh &&
-  echo '5c215ef6c19c138a9f3561999fe32849be3786575a2a3ea5dad274f3c14aac72  switch-v2.sh' | sha256sum -c -
+curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.2/switch-v2.sh -o switch-v2.sh &&
+  echo '7119b7b836fabdc48c4fd0ea3c52a92f2262a5be5eac6af9e3fb31a6d395e384  switch-v2.sh' | sha256sum -c -
 ```
 
 ```sh
-sh switch-v2.sh master --apply  # 旧主控机，默认 127.0.0.1:5080，可在末尾追加端口
+sh switch-v2.sh master --apply  # 旧主控机，默认 127.0.0.1:9999，可在末尾追加端口
 sh switch-v2.sh agent --apply   # 旧探针机，按提示输入新版 HTTPS 地址和节点密钥
 ```
 
 每台主机只选对应角色，去掉 `--apply` 可只预览。先换主控、检查反代，再登录新后台添加节点，最后逐台换探针。主控与探针同机也需分开执行。新主控的初始管理密钥位于 `/etc/lightning/master.key`，不要给探针使用。
 
-脚本在停服前验签并核对 SHA-256，备份旧程序与 unit 到 `/var/backups/snm-角色-1x.*`。主控通过健康及版本检查、探针上报成功后才删除对应 v1 程序及 unit。切换检查失败时尝试重启原先运行的服务，保留现场供排查。已有 v2 或自定义安装会被拒绝。离线时，把脚本放在已验证的套件根目录运行；脚本是独立附件，不在原签名 ZIP 内。
+脚本在停服前验签并核对 SHA-256，备份旧程序与 unit 到 `/var/backups/snm-角色-1x.*`。主控通过健康及版本检查、探针上报成功后才删除对应 v1 程序及 unit。切换检查失败时尝试重启原先运行的服务，保留现场供排查。已有 v2 或自定义安装会被拒绝。离线时，从已验证的套件根目录运行随附的 `switch-v2.sh`。
 
 ## Linux 全新安装（无 v1）
 
@@ -32,7 +34,7 @@ sh switch-v2.sh agent --apply   # 旧探针机，按提示输入新版 HTTPS 地
 
 ```sh
 sh quick-install.sh verify
-sh quick-install.sh master 5080  # 主控机；默认仅监听 127.0.0.1
+sh quick-install.sh master       # 主控机；默认 127.0.0.1:9999，可在末尾追加端口
 sh quick-install.sh agent        # 节点机；交互输入地址和密钥
 ```
 
@@ -40,7 +42,7 @@ sh quick-install.sh agent        # 节点机；交互输入地址和密钥
 
 ## 配置预检
 
-按下文为程序传入部署时的环境，在启动命令末尾追加 `--check-config`。主控检查密钥、回环地址、数据库路径、通知与离线定位配置；探针检查密钥、主控地址、间隔、代理和线路格式。成功时打印版本及 `configuration OK`，不建库、不监听、不上报。此检查不验证网络、端口占用、数据库可写性或节点授权。
+按下文为程序传入部署时的环境，在启动命令末尾追加 `--check-config`。主控检查密钥、回环地址、数据库路径、通知与离线定位配置；探针检查密钥、主控地址、间隔、代理和线路格式。成功时打印版本及 `configuration OK`，主控还显示生效的监听地址，不建库、不监听、不上报。此检查不验证网络、端口占用、数据库可写性或节点授权。
 
 ## 卸载旧版 1.x（可选）
 
@@ -89,12 +91,12 @@ $env:LM_LOCAL_HTTP = '1'
 .\lightning-master.exe
 ```
 
-1. 在本机打开 `http://127.0.0.1:5080/admin`，用 `master.key` 内容登录。管理密钥相当于管理员密码，不要发给探针。Windows 请用 NTFS 权限限制密钥、数据库和备份的访问。
+1. 在本机打开 `http://127.0.0.1:9999/admin`，用 `master.key` 内容登录。管理密钥相当于管理员密码，不要发给探针。Windows 请用 NTFS 权限限制密钥、数据库和备份的访问。
 2. 添加节点，复制**只显示一次**的节点密钥至该主机的 `agent.key`（纯文本，无 BOM）。除非确实要公开，否则取消“公开展示”。
-3. 在第二个终端运行探针。本机 Linux 示例：`LM_SERVER=http://127.0.0.1:5080 LM_KEY_FILE=agent.key ./lightning-agent`。Windows 示例：
+3. 在第二个终端运行探针。本机 Linux 示例：`LM_SERVER=http://127.0.0.1:9999 LM_KEY_FILE=agent.key ./lightning-agent`。Windows 示例：
 
 ```powershell
-$env:LM_SERVER = 'http://127.0.0.1:5080'
+$env:LM_SERVER = 'http://127.0.0.1:9999'
 $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 .\lightning-agent.exe --once
 .\lightning-agent.exe
@@ -108,8 +110,8 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 
 | 检查项 | 预期结果 |
 | --- | --- |
-| `http://127.0.0.1:5080/healthz` | `ok` |
-| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-rc.1"}` |
+| `http://127.0.0.1:9999/healthz` | `ok` |
+| `http://127.0.0.1:9999/api/v2/version` | `{"version":"2.0.0-rc.2"}` |
 | `/admin` | 持续运行探针后，节点在线，上报时间刷新 |
 | `/` | 将节点设为私有后，未登录窗口看不到该节点，后台仍可见 |
 
@@ -117,14 +119,14 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 
 **Linux amd64 / arm64：** [离线安装、升级、回退及保留数据卸载](docs/linux.md)。先核对归档来源和 SHA-256，解包后执行 `./install.sh verify`，再运行 `./install.sh setup` 选择主控或探针。远程使用请先配置 [Nginx](deploy/nginx.conf) 或 [Caddy](deploy/Caddyfile)。下面的手工部署与安装脚本二选一。
 
-- Master 只监听回环地址，默认 `127.0.0.1:5080`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
+- Master 只监听回环地址，默认 `127.0.0.1:9999`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
 - Linux 服务样例在源码的 `deploy/systemd/`（Linux 二进制包中为根目录）。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。
 - Windows 使用两个独立的低权限账户，可通过任务计划程序在开机时启动，设置绝对路径。数据库和密钥放在用户专用目录。当前未提供 Windows 服务包装器。
 
 | 变量 | 说明 |
 |---|---|
 | `LM_ADMIN_FILE` / `LM_ADMIN_KEY` | 管理入口密钥文件优先；用 `lightning-master keygen` 生成 32 字节随机值的十六进制文本。启动仍需此配置；在后台轮换后以数据库旁的 `.admin` 校验文件为准。 |
-| `LM_LISTEN` / `LM_DB` | 监听地址和数据库路径，默认 `127.0.0.1:5080`、`data/lightning.db`。单实例独占。 |
+| `LM_LISTEN` / `LM_DB` | 监听地址和数据库路径，默认 `127.0.0.1:9999`、`data/lightning.db`。单实例独占。 |
 | `LM_TRUST_PROXY` | 默认关闭。仅当可信本机反代每次都覆盖 `X-Real-IP` 时设为 `1`。用于后台源地址及可选离线定位，不参与鉴权。 |
 | `LM_GEOIP_DB` | 可选，主控读取的 GeoLite2-City 或 GeoIP2-City `.mmdb` 绝对路径；不配置时仍可手动标点。 |
 | `LM_WEBHOOK` | 可选 HTTPS 地址，POST JSON `id` 和 `text`。终端按事件编号去重。 |
@@ -178,12 +180,12 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 只检测自己管理或已获授权的端点。下面的配置用于主控和探针在同一台机器时自检，不代表公网质量。将这一行写入 Linux 的 `/etc/lightning/agent.env` 后重启 `lightning-agent`；在 PowerShell 中给变量名加 `$env:` 前缀，再启动探针。`--once` 会等待一轮检测并上报。
 
 ```ini
-LM_ROUTES='[{"label":"本机回环","kind":"icmp","target":"127.0.0.1"},{"label":"本机主控","kind":"tcp","target":"127.0.0.1:5080"}]'
+LM_ROUTES='[{"label":"本机回环","kind":"icmp","target":"127.0.0.1"},{"label":"本机主控","kind":"tcp","target":"127.0.0.1:9999"}]'
 ```
 
 - 打开节点详情，选择 **1 天、7 天或 30 天**，展开线路查看延迟、抖动及失败趋势。详情页刷新时更新。每轮并行各试一次，结束后等待 30 秒，独立于系统心跳。`LM_PROXY` 只代理上报，不代理线路检测。
 - `icmp` 测量往返延迟和未应答比例，目标为单个 IPv4 / IPv6 地址。丢包率只表示 ICMP 未应答，目标也可能限制回包。使用系统 `ping`，缺失、权限受限或无法识别结果时显示「无法检测」，不计为丢包。请保留低权限服务配置；环境不支持时可改用 TCP。
-- `tcp` 测量连接耗时和连接失败率，目标为 `IP:端口`，IPv6 如 `[::1]:5080`，不发送业务数据。拒绝连接或超时不等于丢包。两种模式的响应超时均为 2 秒。
+- `tcp` 测量连接耗时和连接失败率，目标为 `IP:端口`，IPv6 如 `[::1]:9999`，不发送业务数据。拒绝连接或超时不等于丢包。两种模式的响应超时均为 2 秒。
 - 默认连续 3 次未应答、连接失败、延迟 ≥ 300 ms 或相邻成功读数间抖动 ≥ 100 ms（可混合）触发告警，连续 3 次正常后恢复。事件在管理中心查看；可选用已有的 Webhook 或 Telegram 渠道。
 - **公开节点会显示线路别名和统计数据。** `label` 必须唯一，限 1–24 个字母、数字、汉字、空格、`-` 或 `_`（最多 64 字节），不要填敏感信息。线路目标不随线路数据上报，主控不能下发目标。
 - **清理规则**：主控按节点、别名和协议区分线路。收到完整配置后，已移除、改名或切换协议的旧线路历史和告警状态会被清除，既有事件仍按保留策略保存。更换目标时请换别名。设为 `[]` 或移除变量并重启探针会清空该节点所有线路；重要数据请先备份。

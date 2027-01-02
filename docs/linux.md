@@ -17,7 +17,7 @@ sh quick-install.sh verify    # 普通用户验证，不安装
 sh quick-install.sh commands  # 查看各主机命令
 ```
 
-以下安装命令需要 root，服务以独立低权限账号运行。选择 `sh quick-install.sh master 5080` 或 `sh quick-install.sh agent https://monitor.example.com`，也可执行 `sh quick-install.sh` 交互选择。探针需在终端输入节点密钥。安装前确认旧服务已释放端口。已有同系列服务请走升级流程。
+以下安装命令需要 root，服务以独立低权限账号运行。选择 `sh quick-install.sh master`（默认 `127.0.0.1:9999`，可在末尾指定其他端口） 或 `sh quick-install.sh agent https://monitor.example.com`，也可执行 `sh quick-install.sh` 交互选择。探针需在终端输入节点密钥。安装前确认旧服务已释放端口。已有同系列服务请走升级流程。
 
 ## 手动校验与解包
 
@@ -25,7 +25,7 @@ sh quick-install.sh commands  # 查看各主机命令
 
 ```sh
 set -eu
-pkg=lightning-monitor-2.0.0-rc.1-linux-amd64
+pkg=lightning-monitor-2.0.0-rc.2-linux-amd64
 openssl dgst -sha256 -verify release.pub -signature "$pkg.tar.gz.sha256.sig" "$pkg.tar.gz.sha256"
 sha256sum "$pkg.tar.gz" > actual.sha256
 cmp actual.sha256 "$pkg.tar.gz.sha256"
@@ -40,7 +40,7 @@ cd "$pkg"
 
 在已校验的包目录中运行 `./install.sh setup`，输入 `master` 或 `agent`。也可直接执行 `./install.sh setup master` 或 `./install.sh setup agent`。下文非交互安装与向导二选一。
 
-- 主控：按回车选 `127.0.0.1:5080`，或输入 1–65535 的端口（普通服务账号建议使用 1024 以上的空闲端口）。自动生成管理员密钥，只打印文件路径。端口写入 `master.env`；改端口后同步改反代和健康检查地址。
+- 主控：按回车选 `127.0.0.1:9999`，或输入 1–65535 的端口（普通服务账号建议使用 1024 以上的空闲端口）。自动生成管理员密钥，只打印文件路径。端口写入 `master.env`；改端口后同步改反代和健康检查地址。
 - 探针：输入主控 HTTPS 源地址，再粘贴该节点专属的 64 位十六进制密钥。终端不回显输入；请勿传管理员密钥。安装成功后从后台核实节点在线。
 
 ## 安装主控
@@ -48,7 +48,7 @@ cd "$pkg"
 ```sh
 ./install.sh install master
 systemctl status lightning-master --no-pager
-curl -fsS http://127.0.0.1:5080/healthz
+curl -fsS http://127.0.0.1:9999/healthz
 ```
 
 - 首次安装生成 `/etc/lightning/master.key`（管理员密钥，切勿分发给探针），配置保存在可选的 `/etc/lightning/master.env`，数据库在 `/var/lib/lightning-master/lightning.db`。密钥文件由 root 所有，只有对应服务组可读。不要把密钥写入命令行、日志或仓库。
@@ -73,9 +73,11 @@ curl -fsS http://127.0.0.1:5080/healthz
 systemctl status lightning-agent --no-pager
 ```
 
-将示例域名换成实际 HTTPS 源地址，不含路径或尾部斜杠。同机测试也可以用 `http://127.0.0.1:5080`。脚本从标准输入读取节点密钥，将其单独保存到 `/etc/lightning/agent.key`；地址在 `/etc/lightning/agent.env`。检查管理页面的最后上报时间，不能仅凭进程存活判断密钥和网络可用。已存在账号、密钥或同名服务文件时，新装会拒绝覆盖；中断后先检查现有文件和日志，不要直接删除数据。
+将示例域名换成实际 HTTPS 源地址，不含路径或尾部斜杠。同机测试也可以用 `http://127.0.0.1:9999`。脚本从标准输入读取节点密钥，将其单独保存到 `/etc/lightning/agent.key`；地址在 `/etc/lightning/agent.env`。检查管理页面的最后上报时间，不能仅凭进程存活判断密钥和网络可用。已存在账号、密钥或同名服务文件时，新装会拒绝覆盖；中断后先检查现有文件和日志，不要直接删除数据。
 
 ## 升级和回退
+
+从 RC.2 起，未设置 `LM_LISTEN` 的主控默认监听 `127.0.0.1:9999`。升级不会覆盖已有配置。要将已安装的主控切到新端口，请先确认端口空闲，在 `/etc/lightning/master.env` 中设置 `LM_LISTEN=127.0.0.1:9999`（保留其他项），执行 `systemctl restart lightning-master`，再用 `curl -fsS http://127.0.0.1:9999/healthz` 确认返回 `ok`。同步调整反代上游、监控检查以及直接访问旧端口的同机探针；使用相同 HTTPS 域名的远程探针不用改地址。若要保持原端口，请在升级前显式设置原监听地址。
 
 先备份密钥及环境文件。管理员密钥轮换后还要单独保管最新 `<LM_DB>.admin`；数据库快照不含这个文件。主控按实际 `LM_DB` 路径备份，示例采用默认值，快照目标必须不存在：
 

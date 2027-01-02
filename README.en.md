@@ -1,20 +1,22 @@
-# Lightning Monitor · 2.0.0-rc.1
+# Lightning Monitor · 2.0.0-rc.2
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md) · [Linux](docs/linux.md) · [Security checklist](docs/security.md)
 
 Lightning Monitor has two native Rust programs: a single-instance **Master** with SQLite and a server-rendered dashboard, and a read-only **Agent** that sends MessagePack samples. This is a test build. Start with a new directory and new keys. Do not use 1.x databases, agents or installers. The administrative interface is primarily in Chinese.
 
-## v2.0.0-rc.1 candidate kit
+## v2.0.0-rc.2 candidate kit
 
-[Download the GitHub prerelease](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.1). This is not a stable build. Match both roles, authenticate the outer ZIP digest independently before extracting it into a private directory, and follow the [signature checks](docs/release.md). Unsigned CI outputs and 1.x downloads are not this release.
+[Download the GitHub prerelease](https://github.com/moyuhai223/server-node-monitor/releases/tag/v2.0.0-rc.2). This is not a stable build. Match both roles, authenticate the outer ZIP digest independently before extracting it into a private directory, and follow the [signature checks](docs/release.md). Unsigned CI outputs and 1.x downloads are not this release.
+
+**Default master address: `127.0.0.1:9999`.** An explicit `LM_LISTEN` still takes precedence. If you relied on the previous default, update the proxy upstream, health checks and any local agents when upgrading. The master's `--check-config` shows the effective address without binding it.
 
 ## Replace a Linux 1.x installation
 
 For standard systemd amd64/arm64 deployments only. **Back up the database, keys and configuration independently. Expect downtime. No data or credentials are imported.** In a private directory as root, download and verify the separate switch script. Stop on verification failure.
 
 ```sh
-curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.1/switch-v2.sh -o switch-v2.sh &&
-  echo '5c215ef6c19c138a9f3561999fe32849be3786575a2a3ea5dad274f3c14aac72  switch-v2.sh' | sha256sum -c -
+curl -fLsS --proto '=https' --proto-redir '=https' https://github.com/moyuhai223/server-node-monitor/releases/download/v2.0.0-rc.2/switch-v2.sh -o switch-v2.sh &&
+  echo '7119b7b836fabdc48c4fd0ea3c52a92f2262a5be5eac6af9e3fb31a6d395e384  switch-v2.sh' | sha256sum -c -
 ```
 
 ```sh
@@ -22,7 +24,7 @@ sh switch-v2.sh master --apply  # on the old master; optionally append a port
 sh switch-v2.sh agent --apply   # on an old agent after creating its new node
 ```
 
-Omit `--apply` for a read-only preview. Choose just the matching role. Replace the master first, check HTTPS and create fresh node keys. The script verifies the signed archive, backs up the old binary and unit under `/var/backups/`, and removes them only after health/version checks or a real heartbeat. It attempts to restart a previously active old service on check failure. Existing v2 and customized units are refused. For offline use place the separate script beside the verified archives in the kit directory.
+Omit `--apply` for a read-only preview. Choose just the matching role. Replace the master first, check HTTPS and create fresh node keys. The script verifies the signed archive, backs up the old binary and unit under `/var/backups/`, and removes them only after health/version checks or a real heartbeat. It attempts to restart a previously active old service on check failure. Existing v2 and customized units are refused. For offline use, run the included `switch-v2.sh` from the verified kit directory.
 
 ## Fresh Linux setup
 
@@ -30,7 +32,7 @@ Run from the extracted kit directory on amd64 or arm64. Verify as an ordinary us
 
 ```sh
 sh quick-install.sh verify
-sh quick-install.sh master 5080  # master host: loopback only
+sh quick-install.sh master       # default: 127.0.0.1:9999; optionally append a port
 sh quick-install.sh agent        # agent host: interactive key entry
 ```
 
@@ -72,14 +74,14 @@ $env:LM_LOCAL_HTTP = '1'
 .\lightning-master.exe
 ```
 
-Open `http://127.0.0.1:5080/admin` locally. Sign in with the contents of `master.key`. Add a node, check its visibility and save its **one-time node key** to `agent.key` without a BOM. Never send the administrator key to an agent. In another terminal, from the same directory:
+Open `http://127.0.0.1:9999/admin` locally. Sign in with the contents of `master.key`. Add a node, check its visibility and save its **one-time node key** to `agent.key` without a BOM. Never send the administrator key to an agent. In another terminal, from the same directory:
 
 ```sh
-LM_SERVER=http://127.0.0.1:5080 LM_KEY_FILE=agent.key ./lightning-agent --once
+LM_SERVER=http://127.0.0.1:9999 LM_KEY_FILE=agent.key ./lightning-agent --once
 ```
 
 ```powershell
-$env:LM_SERVER = 'http://127.0.0.1:5080'
+$env:LM_SERVER = 'http://127.0.0.1:9999'
 $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 .\lightning-agent.exe --once
 ```
@@ -92,14 +94,14 @@ On the master host, using the default port, check the following:
 
 | Check | Expected result |
 | --- | --- |
-| `http://127.0.0.1:5080/healthz` | `ok` |
-| `http://127.0.0.1:5080/api/v2/version` | `{"version":"2.0.0-rc.1"}` |
+| `http://127.0.0.1:9999/healthz` | `ok` |
+| `http://127.0.0.1:9999/api/v2/version` | `{"version":"2.0.0-rc.2"}` |
 | `/admin` | With continuous reporting, the node stays online and its last report advances. |
 | `/` | A private node disappears from a signed-out dashboard but remains visible to the administrator. |
 
 ## Native Linux deployment
 
-Select `linux-amd64` or `linux-arm64`. Verify the archive against a digest from a trusted channel before extraction. Run `./install.sh verify` inside the extracted package, then `./install.sh setup` on each host. Choose `master` for a loopback port (default 5080) or `agent` for an HTTPS origin and a hidden node-key prompt. The installer needs systemd, `useradd` and coreutils. It does not install a proxy or change firewall rules.
+Select `linux-amd64` or `linux-arm64`. Verify the archive against a digest from a trusted channel before extraction. Run `./install.sh verify` inside the extracted package, then `./install.sh setup` on each host. Choose `master` for a loopback port (default 9999) or `agent` for an HTTPS origin and a hidden node-key prompt. The installer needs systemd, `useradd` and coreutils. It does not install a proxy or change firewall rules.
 
 Use a dedicated HTTPS origin with the [Nginx](deploy/nginx.conf) or [Caddy](deploy/Caddyfile) template. Replace the hostname, port and certificate paths as appropriate. Validate the configuration before reload. Keep `LM_LOCAL_HTTP` unset outside isolated local tests. Do not buffer `/events` or cache responses. Only enable `LM_TRUST_PROXY=1` behind a trusted local proxy that replaces `X-Real-IP`. Check `/healthz`, `/api/v2/version`, a live heartbeat and the SSE stream.
 

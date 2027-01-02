@@ -1,5 +1,5 @@
 #!/bin/sh
-# Verified Linux 1.x -> 2.0.0-rc.1 replacement. No database or credential migration.
+# Verified Linux 1.x -> 2.0.0-rc.2 replacement. No database or credential migration.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
 LC_ALL=C; export LC_ALL
@@ -8,8 +8,8 @@ umask 077
 fail() { printf '闪电监控：%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-闪电监控：Linux systemd 1.x → Rust 2.0.0-rc.1（amd64 / arm64）
-  sh switch-v2.sh master [--apply [PORT]]   主控，默认 127.0.0.1:5080
+闪电监控：Linux systemd 1.x → Rust 2.0.0-rc.2（amd64 / arm64）
+  sh switch-v2.sh master [--apply [PORT]]   主控，默认 127.0.0.1:9999
   sh switch-v2.sh agent  [--apply]          探针，需新主控地址和新密钥
 不带 --apply 只预览。一次只处理一个角色，请先备份旧库和配置。
 先验签、核对 SHA-256 并备份旧程序和服务文件，再切换服务；新版通过检查后才移除旧版服务文件和程序。
@@ -80,8 +80,8 @@ get_bundle() {
     # The trust anchor belongs to the reviewed installer, not to the download.
     cat > release.pub <<'PUBLIC_KEY'
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzEkyFHBJUT7pUBbevYxgr6RBhftN
-P+QIn48RMxPf9jb22GNTFF27nETG952K3du99pV2Ifm76+mANS3q89luNg==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMHuXlMR7ahH98w/pFotV+NIGERpx
+KOwY+irLh+gHNZFegSn/isK/h34GtaqTAUuJCoH6+sHscvSXO+bvEfvM9g==
 -----END PUBLIC KEY-----
 PUBLIC_KEY
     openssl dgst -sha256 -verify release.pub -signature "$signature" "$checksum" >/dev/null ||
@@ -136,7 +136,7 @@ stop_old() {
     systemctl stop "$service" || fail "无法停止 $service。"
 }
 main() {
-    version=2.0.0-rc.1
+    version=2.0.0-rc.2
     role=${1:-}
     apply=no
     case "$role:$#:${2:-}" in
@@ -145,7 +145,7 @@ main() {
         master:2:--apply|master:3:--apply|agent:2:--apply) apply=yes ;;
         *) usage >&2; exit 2 ;;
     esac
-    port=${3-5080}
+    port=${3-9999}
     case $port in ''|0*|*[!0-9]*|??????*) fail '端口应为 1–65535。' ;; esac
     [ "$port" -le 65535 ] || fail '端口应为 1–65535。'
     case $(uname -sm) in

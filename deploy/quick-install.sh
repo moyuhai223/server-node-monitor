@@ -8,9 +8,9 @@ umask 077
 fail() { printf '闪电监控：%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Lightning Monitor 2.0.0-rc.1 · Linux amd64 / arm64
+Lightning Monitor 2.0.0-rc.2 · Linux amd64 / arm64
   sh quick-install.sh                  交互选择角色
-  sh quick-install.sh master [PORT]    安装主控，默认 127.0.0.1:5080
+  sh quick-install.sh master [PORT]    安装主控，默认 127.0.0.1:9999
   sh quick-install.sh agent [HTTPS源]  安装探针，交互输入节点密钥
   sh quick-install.sh verify           仅校验签名、摘要和内容，不安装服务
   sh quick-install.sh commands         生成主控 / 探针安装命令
@@ -41,8 +41,8 @@ get_bundle() {
     # The trust anchor belongs to the reviewed installer, not to the download.
     cat > release.pub <<'PUBLIC_KEY'
 -----BEGIN PUBLIC KEY-----
-MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEzEkyFHBJUT7pUBbevYxgr6RBhftN
-P+QIn48RMxPf9jb22GNTFF27nETG952K3du99pV2Ifm76+mANS3q89luNg==
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMHuXlMR7ahH98w/pFotV+NIGERpx
+KOwY+irLh+gHNZFegSn/isK/h34GtaqTAUuJCoH6+sHscvSXO+bvEfvM9g==
 -----END PUBLIC KEY-----
 PUBLIC_KEY
     openssl dgst -sha256 -verify release.pub -signature "$signature" "$checksum" >/dev/null ||
@@ -56,17 +56,17 @@ PUBLIC_KEY
     [ "$(cat VERSION)" = "$version" ] && [ "$(cat ARCH)" = "$arch" ] || fail '版本或架构不匹配。'
 }
 main() {
-    version=2.0.0-rc.1
+    version=2.0.0-rc.2
     role=${1:-menu}
     case "$role:$#" in
         --help:1|-h:1) usage; return ;;
         master:1|master:2)
-            port=${2-5080}
+            port=${2-9999}
             case $port in ''|0*|*[!0-9]*|??????*) fail '端口应为 1–65535。' ;; esac
             [ "$port" -le 65535 ] || fail '端口应为 1–65535。' ;;
         commands:1)
             printf '%s\n' "# Lightning Monitor $version" 'sh quick-install.sh verify' \
-                'sh quick-install.sh master 5080' 'sh quick-install.sh agent'
+                'sh quick-install.sh master 9999' 'sh quick-install.sh agent'
             return ;;
         agent:2) [ -n "$2" ] || fail '主控地址不能为空。' ;;
         menu:0|agent:1|verify:1) ;;

@@ -1,5 +1,10 @@
 # 更新日志 / Changelog
 
+## 2.0.0-rc.2 — 发布候选 / Release candidate
+
+- 主控、全新安装、v1 换装和反代模板统一使用 `127.0.0.1:9999`，已有 `LM_LISTEN` 配置优先。The master now defaults to loopback port 9999. Explicit settings still take precedence.
+- 主控 `--check-config` 显示生效的监听地址，不绑定端口。The configuration check prints the effective listen address without opening a socket.
+
 ## 2.0.0-rc.1 — 发布候选 / Release candidate
 
 - 新增独立的 `switch-v2.sh`：按角色替换 Linux 1.x，保留旧数据、配置和反代。Separate verified Linux v1-to-v2 switch script; no automatic data migration.

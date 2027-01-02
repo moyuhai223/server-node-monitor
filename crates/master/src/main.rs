@@ -154,7 +154,7 @@ async fn main() -> anyhow::Result<()> {
     }
     let key = admin_secret()?;
     let addr: SocketAddr = env::var("LM_LISTEN")
-        .unwrap_or_else(|_| "127.0.0.1:5080".into())
+        .unwrap_or_else(|_| "127.0.0.1:9999".into())
         .parse()?;
     ensure!(
         addr.ip().is_loopback(),
@@ -180,7 +180,7 @@ async fn main() -> anyhow::Result<()> {
     let channels = alerts::Channels::load()?;
     if !args.is_empty() {
         println!(
-            "lightning-master {}: configuration OK",
+            "lightning-master {}: configuration OK (listen {addr})",
             env!("CARGO_PKG_VERSION")
         );
         return Ok(());

@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tomllib
 
-VERSION = "2.0.0-rc.1"
+VERSION = "2.0.0-rc.2"
 PLATFORMS = ("linux-amd64.tar.gz", "linux-arm64.tar.gz", "windows-x64.zip")
 PUBLIC = Path(__file__).with_name("release.pub")
 

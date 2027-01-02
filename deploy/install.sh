@@ -49,9 +49,9 @@ if [ "${1:-}" = setup ]; then
     fi
     case "$2" in
         master)
-            printf 'Local port on 127.0.0.1 [5080]: ' >&2
+            printf 'Local port on 127.0.0.1 [9999]: ' >&2
             IFS= read -r listen || usage
-            listen=${listen:-5080}; valid_port "$listen"
+            listen=${listen:-9999}; valid_port "$listen"
             set -- install master ;;
         agent)
             if [ "$#" = 3 ]; then

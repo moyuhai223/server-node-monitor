@@ -10,6 +10,9 @@ tar -xzf "$bundle" -C "$work"
 cd "$work"/lightning-monitor-*-linux-*
 ./install.sh verify
 sh deploy/quick-install.sh --help | grep -q 'verify'
+sh deploy/quick-install.sh commands | grep -Fxq 'sh quick-install.sh master 9999'
+grep -Fq 'reverse_proxy 127.0.0.1:9999' deploy/Caddyfile
+grep -Fq 'proxy_pass http://127.0.0.1:9999;' deploy/nginx.conf
 for invalid in 0 65536 -1; do
     if sh deploy/quick-install.sh master "$invalid" >/dev/null 2>&1; then exit 1; fi
 done
