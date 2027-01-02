@@ -12,6 +12,25 @@
 - **Linux 服务器**：按[安装指南](docs/linux.md)校验并运行 `sudo ./install.sh setup`，选择 `master` 或 `agent`。公网访问请配置同机 HTTPS 反代，不要对外开放 5080，也不要启用 `LM_LOCAL_HTTP`。
 - **源码试跑**：进入测试标签的源码目录，按下文编译。已下载二进制包的用户直接从解压目录启动，无需安装 Rust。
 
+## 卸载旧版 1.x（可选）
+
+只在准备退役的旧主机执行。先备份数据库和配置；停掉旧主控会中断旧探针上报，建议先退役探针并在旧主控撤销密钥。**原始 `v2.0.0-beta.1` 标签不含以下脚本**，可单独复制对应脚本，无需先安装 2.x。
+
+**Linux / systemd**：[卸载脚本](deploy/uninstall-v1.sh) 只处理旧安装器创建的 `snm-master` 和 `snm-agent`。在脚本目录执行：
+
+```sh
+sudo sh uninstall-v1.sh                  # 仅预览本机两个角色
+sudo sh uninstall-v1.sh master --apply   # 仅卸载旧主控
+sudo sh uninstall-v1.sh agent --apply    # 仅卸载旧探针
+sudo sh uninstall-v1.sh all --apply      # 两者都卸载，以上三条只选一条
+```
+
+停止并禁用对应服务，移除其 unit 和 `/opt/snm-master/` 或 `/opt/snm-agent/` 下的同名可执行文件。保留 `/etc/snm-*`、数据库（默认 `/var/lib/snm-master`）、备份、其他文件、服务账号和反代配置。遇到自定义启动项、覆盖配置或路径异常请人工核对，不要强删目录。
+
+**Windows 探针**：在管理员 PowerShell 中运行 [卸载脚本](deploy/uninstall-v1.ps1) `.\uninstall-v1.ps1` 预览，确认后执行 `.\uninstall-v1.ps1 -Apply`。仅移除匹配的 `SNM Agent` 计划任务和 `snm-agent.exe`，保留 `%ProgramData%\snm-agent\agent.env`。
+
+脚本不迁移数据、不卸载 2.x；新主控复用端口前请核对反向代理的指向。
+
 ## 本机快速验证
 
 使用当前 stable Rust、系统链接器和 C 编译器（SQLite 随包静态编译）。Linux 需安装构建工具；Windows 建议 Rust MSVC 和 Visual Studio C++ Build Tools。无需独立前端构建。已下载二进制包的用户直接从相应目录运行，跳过编译。

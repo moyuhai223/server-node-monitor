@@ -9,6 +9,7 @@ trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$bundle" -C "$work"
 cd "$work"/lightning-monitor-*-linux-*
 ./install.sh verify
+sh deploy/uninstall-v1.sh --help | grep -q -- '--apply'
 for file in README.en.md CHANGELOG.md docs/security.md deploy/nginx.conf deploy/Caddyfile; do
     test -s "$file"
 done

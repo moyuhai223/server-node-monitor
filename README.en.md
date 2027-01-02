@@ -12,6 +12,15 @@ Lightning Monitor has two native Rust programs: a single-instance **Master** wit
 - **Linux servers:** follow the [installation guide](docs/linux.md), verify the package and run `sudo ./install.sh setup`. Choose `master` or `agent`. For remote access use a local HTTPS proxy, keep port 5080 private and leave `LM_LOCAL_HTTP` unset.
 - **From source:** start in the tagged source directory and follow the build steps below. Prebuilt packages do not require Rust.
 
+## Retiring a 1.x installation (optional)
+
+Back up the old database and configuration first. Stopping the old master interrupts reporting. These standalone scripts were added **after** the original `v2.0.0-beta.1` tag; copy the appropriate file to the old host. Run from its directory:
+
+- **Linux / systemd:** preview with `sudo sh uninstall-v1.sh`. Run `sudo sh uninstall-v1.sh master --apply` for the master, replacing `master` with `agent` or `all` as needed. [The script](deploy/uninstall-v1.sh) stops and disables matching `snm-master` / `snm-agent` services and removes their units and executables only. Check nonstandard units or overrides manually.
+- **Windows agent:** preview [the script](deploy/uninstall-v1.ps1) in elevated PowerShell with `.\uninstall-v1.ps1`. Run `.\uninstall-v1.ps1 -Apply` to remove the matching `SNM Agent` scheduled task and executable.
+
+Both scripts preserve data, backups, configuration, keys and unrelated files. Revoke retired agent keys on the old master and review reverse proxy settings before reusing its port. Neither script migrates data or removes 2.x.
+
 ## Local evaluation
 
 Use an unpacked binary bundle, or build from source using stable Rust, a linker and a C compiler for the bundled SQLite library. From the workspace root run `cargo build --release --workspace --locked`, then enter `target/release`. No frontend build is required.
