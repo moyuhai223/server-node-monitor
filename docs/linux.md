@@ -8,6 +8,32 @@
 
 切换前请另行保存数据库和密钥。脚本只备份被替换的旧程序和服务文件；不会导入旧数据。若切换失败，先检查两代服务状态和日志、原有端口、反代配置与备份位置，不要盲目删除新文件或重复运行。
 
+## 换版排错与输入示例
+
+先在旧主控机上预览 `sh switch-v2.sh master`。确认旧库、配置和密钥已独立备份，且没有自定义覆盖项后，再按换版指引执行。旧服务名为 `snm-master.service` 和 `snm-agent.service`，新服务名为 `lightning-master.service` 和 `lightning-agent.service`，无需查找 `shandian_status`。
+
+**提示「检测到自定义覆盖配置」**：脚本拒绝自动替换带有 systemd 补充配置的服务。先在对应主机查看文件路径和运行状态，以下命令不会修改服务：
+
+```sh
+systemctl show snm-master.service -p DropInPaths --value
+systemctl is-active snm-master.service
+```
+
+如果报错的是探针，把服务名换成 `snm-agent.service`。请在本机备份并检查这些文件，确认启动参数、运行用户、数据目录和端口是否经过定制。不要直接删除覆盖文件或绕过检查。无法确认时，保留旧服务，优先在另一台主机全新安装 v2。不要公开包含密钥的配置或日志。
+
+**安装探针前**：先确认 v2 主控运行正常。使用默认端口时，在主控机执行 `curl -fsS http://127.0.0.1:9999/api/v2/version`，应返回 v2 版本信息；远程探针还需要可用的 HTTPS 反代。登录 **v2 管理中心 → 添加节点**，保存后复制该节点专属的密钥，再到旧探针机执行 `sh switch-v2.sh agent --apply`。没有安装过旧版探针的新机器用 `sh quick-install.sh agent`。
+
+| 原版终端提示 | 中文说明 |
+| --- | --- |
+| `Role (master/agent)` | 安装主控输入 `master`，安装探针输入 `agent`。 |
+| `Local port on 127.0.0.1 [9999]` | 主控本机监听端口，按回车使用 `9999`。只有这里填写纯数字端口。 |
+| `Master HTTPS origin` | 填写完整的主控地址，例如 `https://monitor.example.com`，替换成自己的域名。只有同机探针才可用 `http://127.0.0.1:9999`。 |
+| `Node key (hidden)` | 粘贴 64 个十六进制字符，终端不会显示输入内容，按回车提交。不要使用管理员密钥、旧版密钥或整条安装命令。 |
+| `use an HTTPS origin, no path or credentials` | 不要只填 `9999`。地址不能包含路径、末尾斜杠、账号、密码或查询参数。若 HTTPS 使用非标准端口，可填 `https://monitor.example.com:8443`。 |
+| `expected 64 hex characters` / `invalid key` | 节点密钥长度或字符不对，只能包含 `0–9`、`a–f`、`A–F`。密钥只显示一次。若确实遗失，可在 v2 后台对对应节点选择「重置密钥」，原密钥将失效。 |
+
+**如果切换未完成**：仅备份旧程序和服务文件不代表已经卸载旧版。输入检查失败时，脚本尚未停止旧探针。先确认 `systemctl is-active snm-agent.service`，检查是否有新版服务或文件残留；不要删除数据库、密钥或备份来强行重试。上报成功后再到管理中心核对节点在线状态。
+
 ## 签名套件一键安装
 
 先按[发布清单](release.md)从独立渠道核对套件 SHA-256，解压至受控目录，检查 `quick-install.sh` 和固定的公钥。脚本需要 OpenSSL、tar、gzip 和 cmp。把本架构归档、`.sha256`、`.sha256.sig` 放在脚本同一目录。优先使用本地文件；文件不全或校验失败立即中止，不混用远程构建。三者均不存在时才用 curl 尝试精确版本的 GitHub Release，未能取得完整签名包则中止。

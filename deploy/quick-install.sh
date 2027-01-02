@@ -8,12 +8,14 @@ umask 077
 fail() { printf '闪电监控：%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
-Lightning Monitor 2.0.0-rc.2 · Linux amd64 / arm64
+闪电监控 2.0.0-rc.2 · Linux amd64 / arm64
   sh quick-install.sh                  交互选择角色
-  sh quick-install.sh master [PORT]    安装主控，默认 127.0.0.1:9999
-  sh quick-install.sh agent [HTTPS源]  安装探针，交互输入节点密钥
+  sh quick-install.sh master [端口]     安装主控，默认 127.0.0.1:9999
+  sh quick-install.sh agent [主控地址]  安装探针，交互输入节点密钥
   sh quick-install.sh verify           仅校验签名、摘要和内容，不安装服务
   sh quick-install.sh commands         生成主控 / 探针安装命令
+主控地址示例：https://monitor.example.com，不能只填端口。
+节点密钥由 v2 主控后台生成，共 64 个十六进制字符，请勿使用管理员密钥。
 优先使用脚本同目录的签名包。需要 OpenSSL，安装另需 root 和 systemd。不会卸载 1.x，也不会覆盖已有配置。
 EOF
 }
@@ -65,7 +67,7 @@ main() {
             case $port in ''|0*|*[!0-9]*|??????*) fail '端口应为 1–65535。' ;; esac
             [ "$port" -le 65535 ] || fail '端口应为 1–65535。' ;;
         commands:1)
-            printf '%s\n' "# Lightning Monitor $version" 'sh quick-install.sh verify' \
+            printf '%s\n' "# 闪电监控 $version" 'sh quick-install.sh verify' \
                 'sh quick-install.sh master 9999' 'sh quick-install.sh agent'
             return ;;
         agent:2) [ -n "$2" ] || fail '主控地址不能为空。' ;;
@@ -95,7 +97,7 @@ main() {
     trap 'rm -rf -- "$work"' EXIT
     trap 'exit 1' HUP INT TERM
     cd "$work"
-    echo "正在校验 Lightning Monitor $version (Linux $arch)…"
+    echo "正在校验闪电监控 $version (Linux $arch)…"
     get_bundle
     case $role in
         verify) ./install.sh verify; return ;;

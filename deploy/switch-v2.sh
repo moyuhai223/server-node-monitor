@@ -9,8 +9,10 @@ fail() { printf '闪电监控：%s\n' "$*" >&2; exit 1; }
 usage() {
     cat <<'EOF'
 闪电监控：Linux systemd 1.x → Rust 2.0.0-rc.2（amd64 / arm64）
-  sh switch-v2.sh master [--apply [PORT]]   主控，默认 127.0.0.1:9999
-  sh switch-v2.sh agent  [--apply]          探针，需新主控地址和新密钥
+  sh switch-v2.sh master [--apply [端口]]   主控，默认 127.0.0.1:9999
+  sh switch-v2.sh agent  [--apply]          探针，先确认 v2 主控已上线
+主控地址示例：https://monitor.example.com，不能只填端口。
+节点密钥由 v2 主控后台生成，共 64 个十六进制字符，请勿使用管理员密钥。
 不带 --apply 只预览。一次只处理一个角色，请先备份旧库和配置。
 先验签、核对 SHA-256 并备份旧程序和服务文件，再切换服务；新版通过检查后才移除旧版服务文件和程序。
 保留 1.x 数据、配置、账号和反代；不会导入旧数据或复用密钥。
@@ -53,7 +55,11 @@ check_install() {
     [ "$(property Id)" = "$service" ] && [ "$(property FragmentPath)" = "$unit" ] &&
         [ "$(property NeedDaemonReload)" = no ] || fail "systemd 加载的服务不匹配或需要重载：$service"
     overrides=$(property DropInPaths) || fail "无法核对覆盖配置：$service"
-    [ -z "$overrides" ] || fail "检测到自定义覆盖配置：$service"
+    if [ -n "$overrides" ]; then
+        printf '检测到自定义覆盖配置：%s。为避免丢失配置，已中止自动切换。\n' "$service" >&2
+        printf '查看覆盖文件路径：systemctl show %s -p DropInPaths --value\n' "$service" >&2
+        fail '请先备份并在本机核对覆盖项，不要直接删除覆盖文件或强制卸载。'
+    fi
 }
 
 fetch() {
@@ -114,7 +120,8 @@ cleanup() {
     trap - EXIT HUP INT TERM
     set +e
     if [ "$pending" = yes ]; then
-        echo '切换未完成，保留新版产生的文件供排查。' >&2
+        echo '切换未完成。如已生成新版文件，将保留供排查。' >&2
+        if [ "$old_stopped" = no ]; then echo "本次操作尚未停止旧服务 $service。" >&2; fi
         if [ -f "$newunit" ] && cmp -s "$new.service" "$newunit"; then
             systemctl disable --now "$new.service" || echo "请手动检查 $new.service 是否已停止。" >&2
         fi
@@ -202,12 +209,14 @@ main() {
         [ "$info" = "{\"version\":\"$version\"}" ] || fail '不是预期版本的主控。'
     else
         # No listening port to release. Keep the old agent up until a real v2 heartbeat succeeds.
+        echo '请先确认 v2 主控已上线。主控地址填完整网址，不能只填端口；节点密钥请从 v2 后台复制。' >&2
         ./install.sh setup agent </dev/tty
         origin=$(sed -n 's/^LM_SERVER=//p' /etc/lightning/agent.env)
         # Offset the one-shot heartbeat from the service's two-second send interval.
         sleep 1
         (cd / && LM_SERVER="$origin" LM_KEY_FILE=/etc/lightning/agent.key \
-            su -s /bin/sh lightning-agent -c 'exec /usr/local/bin/lightning-agent --once') || fail '新探针上报失败。'
+            su -s /bin/sh lightning-agent -c 'exec /usr/local/bin/lightning-agent --once') || fail '新探针上报失败。请检查主控地址、HTTPS 证书和该节点的 v2 密钥。'
+        echo '新探针已成功上报。'
         stop_old
     fi
     check_install "$role"
