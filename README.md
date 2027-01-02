@@ -4,25 +4,43 @@
 
 **2.0.0-beta.1 / Rust 2024**。原生 Master + 只读 Agent。独立的新库、新配置和 MessagePack 协议，不能与 1.x 混用。请在新目录试运行；不要用旧的数据库、安装脚本或密钥。此版本不自动发布、不自动升级。
 
+## Linux 一键安装
+
+在 **root** 终端中运行。支持 systemd 主机（amd64 / arm64），需要 `curl`、`tar`、`gzip`、`sha256sum`、`useradd` 和 `unzip` 或 Python 3。无需 Rust。**先确认旧版主控已释放端口**，脚本不会卸载旧版或覆盖 2.x 配置。
+
+主控（默认 `127.0.0.1:5080`，可在 `master` 后追加端口）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- master
+```
+
+探针（在节点的 SSH 终端执行，按提示输入主控 HTTPS 地址和节点密钥，密钥不回显）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/moyuhai223/server-node-monitor/rewrite/rust-v2/deploy/quick-install.sh | sh -s -- agent
+```
+
+将角色换成 `verify` 可只下载校验，不安装。建议先审阅[脚本](deploy/quick-install.sh)。本测试版通过 nightly.link 下载固定的 [GitHub Actions 构建](https://github.com/moyuhai223/server-node-monitor/actions/runs/53165781868)，校验脚本内置的 SHA-256；产物预计于 2027-04-01 UTC 到期。[离线安装及运维](docs/linux.md)。
+
 ## 获取测试版
 
 **请使用 [v2.0.0-beta.1 测试标签](https://github.com/moyuhai223/server-node-monitor/tree/v2.0.0-beta.1)，不要下载 `main` 上的 1.x。** 主控和探针请使用同一版本。
 
 - **免编译**：登录 GitHub，打开 [Native Rust 构建记录](https://github.com/moyuhai223/server-node-monitor/actions/workflows/native.yml)，选择本次测试标签对应的成功运行。在 **Artifacts** 中下载 `lightning-linux-amd64`、`lightning-linux-arm64` 或 `lightning-windows-x64`。解开外层 ZIP，按 `.sha256` 文件核对内层安装包，再解包运行。
-- **Linux 服务器**：按[安装指南](docs/linux.md)校验并运行 `sudo ./install.sh setup`，选择 `master` 或 `agent`。公网访问请配置同机 HTTPS 反代，不要对外开放 5080，也不要启用 `LM_LOCAL_HTTP`。
+- **Linux 服务器**：按[安装指南](docs/linux.md)校验并运行 `./install.sh setup`，选择 `master` 或 `agent`。公网访问请配置同机 HTTPS 反代，不要对外开放 5080，也不要启用 `LM_LOCAL_HTTP`。
 - **源码试跑**：进入测试标签的源码目录，按下文编译。已下载二进制包的用户直接从解压目录启动，无需安装 Rust。
 
 ## 卸载旧版 1.x（可选）
 
 只在准备退役的旧主机执行。先备份数据库和配置；停掉旧主控会中断旧探针上报，建议先退役探针并在旧主控撤销密钥。**原始 `v2.0.0-beta.1` 标签不含以下脚本**，可单独复制对应脚本，无需先安装 2.x。
 
-**Linux / systemd**：[卸载脚本](deploy/uninstall-v1.sh) 只处理旧安装器创建的 `snm-master` 和 `snm-agent`。在脚本目录执行：
+**Linux / systemd**：[卸载脚本](deploy/uninstall-v1.sh) 只处理旧安装器创建的 `snm-master` 和 `snm-agent`。在脚本目录以 root 身份执行：
 
 ```sh
-sudo sh uninstall-v1.sh                  # 仅预览本机两个角色
-sudo sh uninstall-v1.sh master --apply   # 仅卸载旧主控
-sudo sh uninstall-v1.sh agent --apply    # 仅卸载旧探针
-sudo sh uninstall-v1.sh all --apply      # 两者都卸载，以上三条只选一条
+sh uninstall-v1.sh                  # 仅预览本机两个角色
+sh uninstall-v1.sh master --apply   # 仅卸载旧主控
+sh uninstall-v1.sh agent --apply    # 仅卸载旧探针
+sh uninstall-v1.sh all --apply      # 两者都卸载，以上三条只选一条
 ```
 
 停止并禁用对应服务，移除其 unit 和 `/opt/snm-master/` 或 `/opt/snm-agent/` 下的同名可执行文件。保留 `/etc/snm-*`、数据库（默认 `/var/lib/snm-master`）、备份、其他文件、服务账号和反代配置。遇到自定义启动项、覆盖配置或路径异常请人工核对，不要强删目录。
@@ -85,7 +103,7 @@ $env:LM_KEY_FILE = (Resolve-Path .\agent.key).Path
 
 ## 原生部署
 
-**Linux amd64 / arm64：** [离线安装、升级、回退及保留数据卸载](docs/linux.md)。先核对归档来源和 SHA-256，解包后执行 `./install.sh verify`，再运行 `sudo ./install.sh setup` 选择主控或探针。远程使用请先配置 [Nginx](deploy/nginx.conf) 或 [Caddy](deploy/Caddyfile)。下面的手工部署与安装脚本二选一。
+**Linux amd64 / arm64：** [离线安装、升级、回退及保留数据卸载](docs/linux.md)。先核对归档来源和 SHA-256，解包后执行 `./install.sh verify`，再运行 `./install.sh setup` 选择主控或探针。远程使用请先配置 [Nginx](deploy/nginx.conf) 或 [Caddy](deploy/Caddyfile)。下面的手工部署与安装脚本二选一。
 
 - Master 只监听回环地址，默认 `127.0.0.1:5080`。远程使用时配置同机 TLS 反向代理，关闭 `/events` 的响应缓冲，允许长连接。不要缓存后台、密钥页或公开接口。生产环境不要设置 `LM_LOCAL_HTTP=1`；默认管理 Cookie 仅限 HTTPS。建议在反向代理对 `/login` 和 `/api/v2/report` 额外限速。
 - Linux 服务样例在源码的 `deploy/systemd/`（Linux 二进制包中为根目录）。分别创建无登录的 `lightning-master`、`lightning-agent` 同名用户和组，将各自二进制放在 `/usr/local/bin/`。配置 `/etc/lightning/master.key`、`/etc/lightning/agent.key`，文件只允许对应账号读取。`/etc/lightning/agent.env` 至少写入 `LM_SERVER=https://你的站点`。按需要把对应 unit 安装到 `/etc/systemd/system/`，执行 `systemctl daemon-reload` 和 `systemctl enable --now lightning-master` 或 `systemctl enable --now lightning-agent`。不要让探针获得管理密钥。

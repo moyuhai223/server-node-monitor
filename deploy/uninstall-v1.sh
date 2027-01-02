@@ -9,7 +9,7 @@ usage() {
     cat <<'EOF'
 闪电监控 1.x · Linux / systemd
   sh uninstall-v1.sh [master|agent|all] [--dry-run]
-  sudo sh uninstall-v1.sh <master|agent|all> --apply
+  sh uninstall-v1.sh <master|agent|all> --apply
 不带参数仅预览本机主控和探针。执行时停止服务、禁用自启并删除对应服务文件和可执行文件。
 保留数据库、备份、配置、密钥、服务账号、反向代理及其他文件；不处理 Rust 2.x。
 EOF
@@ -31,7 +31,7 @@ case $1 in
 esac
 [ "$(uname -s)" = Linux ] || fail '仅支持 Linux。'
 if [ "$apply" = yes ]; then
-    [ "$(id -u)" = 0 ] || fail '请使用 sudo 执行。'
+    [ "$(id -u)" = 0 ] || fail '请使用 root 账户执行。'
     lock=/run/snm-uninstall-v1.lock
     mkdir "$lock" || fail "无法取得卸载锁：$lock"
     trap 'rmdir "$lock"' EXIT

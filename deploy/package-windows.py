@@ -12,7 +12,7 @@ def package(binary_dir: Path, output: Path) -> None:
     version = config["workspace"]["package"]["version"]
     files = {name: Path(name) for name in (
         "LICENSE", "README.md", "README.en.md", "CHANGELOG.md", "docs/linux.md",
-        "deploy/uninstall-v1.ps1", "deploy/uninstall-v1.sh",
+        "deploy/quick-install.sh", "deploy/uninstall-v1.ps1", "deploy/uninstall-v1.sh",
         "docs/architecture.md", "docs/security.md", "deploy/Caddyfile", "deploy/nginx.conf",
     )}
     for app in ("lightning-master.exe", "lightning-agent.exe"):

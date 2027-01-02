@@ -9,6 +9,10 @@ trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$bundle" -C "$work"
 cd "$work"/lightning-monitor-*-linux-*
 ./install.sh verify
+sh deploy/quick-install.sh --help | grep -q 'verify'
+for invalid in 0 65536 -1; do
+    if sh deploy/quick-install.sh master "$invalid" >/dev/null 2>&1; then exit 1; fi
+done
 sh deploy/uninstall-v1.sh --help | grep -q -- '--apply'
 for file in README.en.md CHANGELOG.md docs/security.md deploy/nginx.conf deploy/Caddyfile; do
     test -s "$file"
